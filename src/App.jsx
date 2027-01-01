@@ -88,7 +88,7 @@ function getFirstLetter(name = "") {
   return ch || "C";
 }
 
-function Avatar({ src, name, color = "#00a884", sizeClass = "w-9 h-9 text-sm" }) {
+const Avatar = React.memo(function Avatar({ src, name, color = "#00a884", sizeClass = "w-9 h-9 text-sm" }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     setFailed(false);
@@ -112,12 +112,13 @@ function Avatar({ src, name, color = "#00a884", sizeClass = "w-9 h-9 text-sm" })
       {getFirstLetter(name)}
     </div>
   );
-}
+});
 
 const RTC_CONFIG = {
   iceServers: [
-    { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
+    { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302", "stun:stun.cloudflare.com:3478"] },
   ],
+  iceCandidatePoolSize: 10,
 };
 
 function parseCallInvite(text = "") {
@@ -357,6 +358,7 @@ export default function App() {
   const [vaultPin, setVaultPin] = useState(() => localStorage.getItem("cf_vault_pin") || "1234");
   const [vaultUnlocked, setVaultUnlocked] = useState(false);
   const [showPinModal, setShowPinModal] = useState(false);
+  const pendingPrivateChatRef = useRef(null);
   const [pinInput, setPinInput] = useState("");
 
   // Custom Emojis (+ import), Online GIFs, Group Creation, Forgot PIN
@@ -665,7 +667,7 @@ export default function App() {
   async function refreshSessionLists(authToken = token, force = false) {
     if (!authToken) return;
     const now = Date.now();
-    if (!force && now - lastRefreshRef.current < 15000) return;
+    if (!force && now - lastRefreshRef.current < 60000) return;
     lastRefreshRef.current = now;
     try {
       const [{ conversations }, { contacts: people }] = await Promise.all([
@@ -705,8 +707,12 @@ export default function App() {
         const sock = connectSocket(token);
         socketRef.current = sock;
 
+        let hasConnectedOnce = false;
         sock.on("connect", () => {
-          refreshSessionLists(token);
+          if (hasConnectedOnce) {
+            refreshSessionLists(token);
+          }
+          hasConnectedOnce = true;
           if (activeChatRef.current?._id) {
             sock.emit("conversation:join", activeChatRef.current._id);
           }
@@ -917,7 +923,6 @@ export default function App() {
     })();
 
     const onFocus = () => {
-      refreshSessionLists(token);
       if (activeChatRef.current?._id) markChatRead(activeChatRef.current._id);
     };
     const onVisibility = () => {
@@ -1295,7 +1300,13 @@ export default function App() {
     showToast("Private password reset & unlocked");
   }
 
-  async function openChat(chat) {
+  async function openChat(chat, bypassPrivateGate = false) {
+    if (chat?.isPrivate && !bypassPrivateGate && (!vaultUnlocked || tab !== "private")) {
+      pendingPrivateChatRef.current = chat;
+      setPinInput("");
+      setShowPinModal(true);
+      return;
+    }
     setSwipedChatId(null);
     setActiveChat(chat);
     activeChatRef.current = chat;
@@ -1358,21 +1369,43 @@ export default function App() {
   }
 
   async function startChat(contactId, isPrivate = false) {
+    // Check if this contact is already in Private — never create a duplicate and always ask password
+    const existingPrivate = chatsRef.current.find(
+      (c) =>
+        !c.isGroup &&
+        c.isPrivate &&
+        (c.participants || []).some((p) => String(p?._id || p) === String(contactId))
+    );
+    if (existingPrivate) {
+      pendingPrivateChatRef.current = existingPrivate;
+      setPinInput("");
+      setShowPinModal(true);
+      return;
+    }
+
     const { conversation } = await apiRequest("/api/chats", {
       method: "POST",
       token,
       body: { participantIds: [contactId], isPrivate },
     });
-    setChats((prev) =>
-      prev.some((c) => c._id === conversation._id) ? prev : [conversation, ...prev]
-    );
-    if (isPrivate) {
+    setChats((prev) => {
+      const filtered = prev.filter((c) => c._id !== conversation._id);
+      return [conversation, ...filtered];
+    });
+    if (conversation.isPrivate) {
+      if (!vaultUnlocked || !isPrivate) {
+        pendingPrivateChatRef.current = conversation;
+        setPinInput("");
+        setShowPinModal(true);
+        return;
+      }
       setVaultUnlocked(true);
       setTab("private");
+      openChat(conversation, true);
     } else {
       setTab("chats");
+      openChat(conversation);
     }
-    openChat(conversation);
   }
 
   async function handleDeleteChat(chat) {
@@ -1715,8 +1748,10 @@ export default function App() {
     if (!navigator.mediaDevices?.getUserMedia) return null;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-        video: type === "Video" ? { facingMode: "user" } : false,
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        video: type === "Video"
+          ? { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24 } }
+          : false,
       });
       localStreamRef.current = stream;
       setLocalStream(stream);
@@ -1933,8 +1968,7 @@ export default function App() {
     setCallState(nextCall);
     callStateRef.current = nextCall;
 
-    await acquireLocalMedia(type);
-
+    // Emit call:invite immediately so callee rings instantly while local camera/mic warms up
     socketRef.current?.emit("call:invite", {
       callId,
       conversationId: targetChat?._id || null,
@@ -1947,6 +1981,8 @@ export default function App() {
         avatarColor: user.avatarColor || "#00a884",
       },
     });
+
+    await acquireLocalMedia(type);
 
     if (targetChat) {
       sendCallInviteMessage(targetChat, callId, type);
@@ -2244,14 +2280,18 @@ export default function App() {
 
   async function handleSaveSettings(e) {
     e.preventDefault();
-    const { user: updated } = await apiRequest("/api/auth/profile", {
-      method: "PUT",
-      token,
-      body: { name: setName.trim(), about: setAbout.trim() },
-    });
-    setUser(updated);
-    setShowSettings(false);
-    showToast("Settings saved");
+    try {
+      const { user: updated } = await apiRequest("/api/auth/profile", {
+        method: "PUT",
+        token,
+        body: { name: setName.trim(), about: setAbout.trim() },
+      });
+      setUser(updated);
+      setShowSettings(false);
+      showToast("Settings saved");
+    } catch (err) {
+      showToast(err.message || "Could not save settings");
+    }
   }
 
   async function handleAvatarUpload(e) {
@@ -2300,10 +2340,15 @@ export default function App() {
   function handlePinSubmit(e) {
     e.preventDefault();
     if (pinInput === vaultPin) {
+      const pending = pendingPrivateChatRef.current;
+      pendingPrivateChatRef.current = null;
       setVaultUnlocked(true);
       setShowPinModal(false);
       setTab("private");
       showToast("Private chats unlocked");
+      if (pending) {
+        openChat(pending, true);
+      }
     } else {
       showToast("Incorrect PIN (default: 1234)");
     }
