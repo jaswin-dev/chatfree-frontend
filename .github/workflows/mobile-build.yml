@@ -28,9 +28,12 @@ jobs:
           java-version: '17'
       - run: npm ci
       - run: npm run build
-      - name: Generate Android project
+      - name: Generate Android project and official app icons
         run: |
           npx cap add android
+          mkdir -p assets
+          cp public/logo.jpg assets/logo.jpg
+          npx --yes @capacitor/assets@3.0.5 generate --assetPath assets --android --iconBackgroundColor '#0b141a' --splashBackgroundColor '#ffffff'
           npx cap sync android
       - name: Build APK
         working-directory: android
@@ -53,9 +56,12 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - name: Generate iOS project
+      - name: Generate iOS project and official app icons
         run: |
           npx cap add ios
+          mkdir -p assets
+          cp public/logo.jpg assets/logo.jpg
+          npx --yes @capacitor/assets@3.0.5 generate --assetPath assets --ios --iconBackgroundColor '#0b141a' --splashBackgroundColor '#ffffff'
           npx cap sync ios
       - name: Build unsigned iOS app
         run: |
