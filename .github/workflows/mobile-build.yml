@@ -1,4 +1,4 @@
-name: Build ChatFree Mobile Apps
+name: Build and Release ChatFree Mobile Apps
 
 on:
   push:
@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: mobile-build-${{ github.ref }}
@@ -47,7 +47,7 @@ jobs:
         working-directory: android
         run: chmod +x gradlew && ./gradlew assembleDebug
 
-      - name: Upload APK
+      - name: Upload APK for release
         uses: actions/upload-artifact@v4
         with:
           name: ChatFree-Android-APK
@@ -81,13 +81,13 @@ jobs:
 
       - name: Build unsigned iOS app
         run: |
-          xcodebuild -workspace ios/App/App.xcworkspace \
-            -scheme App \
-            -configuration Release \
-            -sdk iphoneos \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath build/ios-derived \
-            CODE_SIGNING_ALLOWED=NO \
+          xcodebuild -workspace ios/App/App.xcworkspace \\
+            -scheme App \\
+            -configuration Release \\
+            -sdk iphoneos \\
+            -destination 'generic/platform=iOS' \\
+            -derivedDataPath build/ios-derived \\
+            CODE_SIGNING_ALLOWED=NO \\
             build
 
       - name: Package unsigned IPA
@@ -99,10 +99,45 @@ jobs:
           cd build/ipa
           zip -r ../../ChatFree-unsigned.ipa Payload
 
-      - name: Upload unsigned IPA
+      - name: Upload unsigned IPA for release
         uses: actions/upload-artifact@v4
         with:
           name: ChatFree-iOS-unsigned-IPA
           path: ChatFree-unsigned.ipa
           if-no-files-found: error
           retention-days: 30
+
+  release:
+    name: Publish GitHub Release
+    needs: [android, ios]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Android APK
+        uses: actions/download-artifact@v4
+        with:
+          name: ChatFree-Android-APK
+          path: release-assets/android
+
+      - name: Download iOS IPA
+        uses: actions/download-artifact@v4
+        with:
+          name: ChatFree-iOS-unsigned-IPA
+          path: release-assets/ios
+
+      - name: Publish release with app files
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: ChatFree Mobile Build #${{ github.run_number }}
+          body: |
+            Automated ChatFree mobile build.
+
+            - Android: Debug APK
+            - iOS: Unsigned IPA (requires signing before installation on a physical iPhone)
+
+            Built from commit ${{ github.sha }}.
+          files: |
+            release-assets/android/app-debug.apk
+            release-assets/ios/ChatFree-unsigned.ipa
+          fail_on_unmatched_files: true
+          generate_release_notes: true
