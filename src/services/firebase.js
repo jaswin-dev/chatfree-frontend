@@ -56,7 +56,7 @@ export function getRecaptchaVerifier(containerId = "recaptcha-container") {
 }
 
 export async function sendFirebasePhoneOtp(phoneNumberE164, containerId = "recaptcha-container") {
-  const cleaned = String(phoneNumberE164 || "").replace(/[^\\d+]/g, "");
+  const cleaned = String(phoneNumberE164 || "").replace(/[^\d+]/g, "");
   const formatted = cleaned.startsWith("+") ? cleaned : `+${cleaned}`;
   const currentAuth = requireFirebaseAuth();
   const verifier = getRecaptchaVerifier(containerId);
