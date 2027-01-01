@@ -1048,13 +1048,34 @@ export default function App() {
     return (chat.pendingMembers || []).some((p) => String(p?._id || p) === String(user.id));
   }
 
-  async function loadAllGroupUsers() {
-    try {
-      const { users } = await apiRequest("/api/auth/group-candidates", { token });
-      setAllGroupUsers(users || []);
-    } catch {
-      setAllGroupUsers(contacts);
-    }
+  function loadAllGroupUsers() {
+    const map = new Map();
+
+    // 1. Add everyone from your Contacts
+    contacts.forEach((c) => {
+      if (c?.id && c.id !== user?.id) {
+        map.set(c.id, c);
+      }
+    });
+
+    // 2. Add everyone from your existing Chats
+    chats.forEach((ch) => {
+      (ch.participants || []).forEach((p) => {
+        const pid = p?._id || p?.id;
+        if (pid && String(pid) !== String(user?.id) && !map.has(String(pid))) {
+          map.set(String(pid), {
+            id: String(pid),
+            name: ch.isGroup ? p.name : getChatTitle(ch),
+            email: p.email || "",
+            phone: p.phone || "",
+            avatarUrl: p.avatarUrl || "",
+            avatarColor: p.avatarColor || "#00a884",
+          });
+        }
+      });
+    });
+
+    setAllGroupUsers(Array.from(map.values()));
   }
 
   async function handleCreateGroup(e) {
