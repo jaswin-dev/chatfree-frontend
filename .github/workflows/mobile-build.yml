@@ -32,7 +32,7 @@ jobs:
         run: |
           npx cap add android
           mkdir -p assets
-          cp public/logo.jpg assets/logo.jpg
+          cp public/icon-512.png assets/icon.png
           npx --yes @capacitor/assets@3.0.5 generate --assetPath assets --android --iconBackgroundColor '#0b141a' --splashBackgroundColor '#ffffff'
           npx cap sync android
       - name: Build APK
@@ -60,7 +60,7 @@ jobs:
         run: |
           npx cap add ios
           mkdir -p assets
-          cp public/logo.jpg assets/logo.jpg
+          cp public/icon-512.png assets/icon.png
           npx --yes @capacitor/assets@3.0.5 generate --assetPath assets --ios --iconBackgroundColor '#0b141a' --splashBackgroundColor '#ffffff'
           npx cap sync ios
       - name: Build unsigned iOS app
