@@ -106,6 +106,18 @@ jobs:
 
           npx cap sync android
 
+      - name: Restore fixed Android debug keystore
+        env:
+          ANDROID_DEBUG_KEYSTORE: ${{ secrets.ANDROID_DEBUG_KEYSTORE }}
+        run: |
+          if [ -n "$ANDROID_DEBUG_KEYSTORE" ]; then
+            mkdir -p "$HOME/.android"
+            printf '%s' "$ANDROID_DEBUG_KEYSTORE" | tr -d '\n\r ' | base64 --decode > "$HOME/.android/debug.keystore"
+            keytool -list -v -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -storepass android | grep -E "SHA1:|SHA256:" || true
+          else
+            echo "WARNING: ANDROID_DEBUG_KEYSTORE secret is not set; using ephemeral debug keystore."
+          fi
+
       - name: Build Android APK
         working-directory: ${{ steps.dir.outputs.path }}/android
         run: |

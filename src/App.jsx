@@ -45,6 +45,11 @@ import { apiRequest } from "./services/api.js";
 import { uploadToCloudinary } from "./services/cloudinary.js";
 import { connectSocket, disconnectSocket } from "./services/socket.js";
 import {
+  initCallNotifications,
+  showIncomingCallNotification,
+  cancelCallNotification,
+} from "./services/callNotifications.js";
+import {
   getOrCreateIdentityKeyPair,
   deriveSharedAesKey,
   deriveConversationAesKey,
@@ -57,12 +62,6 @@ import {
   signInWithFirebaseGoogle,
   firebaseSignOut,
 } from "./services/firebase.js";
-
-import {
-  initCallNotifications,
-  showIncomingCallNotification,
-  cancelCallNotification,
-} from "./services/callNotifications.js";
 
 const EMOJI_CATS = {
   smileys: ["😀", "😂", "🥰", "😍", "😊", "😎", "🤩", "🥳", "😅", "😉", "🤔", "😮", "😢", "😭", "😡", "🤯", "😴", "🤗", "🤭", "😇", "🙃"],
@@ -277,7 +276,13 @@ export default function App() {
 
   // Auth & User State
   const [token, setToken] = useState(() => localStorage.getItem("cf_token") || "");
-  const [user, setUser] = useState(null);
+  const [user, setUser] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem("cf_user_cache_v1") || "null");
+    } catch {
+      return null;
+    }
+  });
   const [keys, setKeys] = useState(null);
 
   // Login Form State
@@ -435,7 +440,25 @@ export default function App() {
   const aesKeyRef = useRef(null);
   const fallbackEcdhKeyRef = useRef(null);
   const convKeyCacheRef = useRef({});
-  const msgCacheRef = useRef({});
+  const msgCacheRef = useRef((() => {
+    try {
+      return JSON.parse(localStorage.getItem("cf_msgs_cache_v1") || "{}");
+    } catch {
+      return {};
+    }
+  })());
+
+  function persistMsgCache() {
+    try {
+      const trimmed = {};
+      for (const [cid, list] of Object.entries(msgCacheRef.current || {})) {
+        if (Array.isArray(list)) trimmed[cid] = list.slice(-40);
+      }
+      localStorage.setItem("cf_msgs_cache_v1", JSON.stringify(trimmed));
+    } catch {
+      // ignore storage quota error
+    }
+  }
   const activeChatRef = useRef(null);
   const userRef = useRef(null);
   const chatsRef = useRef([]);
@@ -497,23 +520,7 @@ export default function App() {
     localStorage.setItem("cf_muted_chats", JSON.stringify(mutedChatIds));
   }, [mutedChatIds]);
 
-  useEffect(() => {
-    initCallNotifications({
-      onAccept: (callObj) => acceptIncomingCall(callObj),
-      onDecline: (callObj) => {
-        if (callObj?.callId && callObj?.fromUser?.id) {
-          socketRef.current?.emit("call:decline", {
-            callId: callObj.callId,
-            toUserId: callObj.fromUser.id,
-          });
-        }
-        setIncomingCall((prev) => (prev?.callId === callObj?.callId ? null : prev));
-        cancelCallNotification(callObj?.callId);
-      },
-    });
-  }, []);
-
- function triggerNotification(title, body, { chatId = null, isCall = false, callData = null } = {}) {
+  function triggerNotification(title, body, { chatId = null, isCall = false, callData = null } = {}) {
     if (muteAllRef.current) return;
     if (chatId && mutedChatIdsRef.current.includes(chatId)) return;
     playNotificationTone(isCall ? "call" : "message");
@@ -529,6 +536,22 @@ export default function App() {
       // ignore notification error
     }
   }
+
+  useEffect(() => {
+    initCallNotifications({
+      onAccept: (callObj) => acceptIncomingCall(callObj),
+      onDecline: (callObj) => {
+        if (callObj?.callId && callObj?.fromUser?.id) {
+          socketRef.current?.emit("call:decline", {
+            callId: callObj.callId,
+            toUserId: callObj.fromUser.id,
+          });
+        }
+        setIncomingCall((prev) => (prev?.callId === callObj?.callId ? null : prev));
+        cancelCallNotification(callObj?.callId);
+      },
+    });
+  }, []);
 
   function toggleMuteChat(chatId, chatTitle = "this chat") {
     if (!chatId) return;
@@ -663,10 +686,10 @@ export default function App() {
   }
 
   async function prefetchRecentChats(conversations, authToken) {
-    const top = (conversations || []).filter((c) => !c.isPrivate).slice(0, 5);
+    const list = (conversations || []).filter((c) => !c.isPrivate).slice(0, 25);
     await Promise.all(
-      top.map(async (chat) => {
-        if (!chat?._id || msgCacheRef.current[chat._id]) return;
+      list.map(async (chat) => {
+        if (!chat?._id) return;
         try {
           const [convKey, { messages: raw }] = await Promise.all([
             getConversationKey(chat),
@@ -678,14 +701,16 @@ export default function App() {
               text: await decryptMessageObj(m, convKey, null),
             }))
           );
-          if (!msgCacheRef.current[chat._id]) {
-            msgCacheRef.current[chat._id] = hydrated;
+          msgCacheRef.current[chat._id] = hydrated;
+          if (activeChatRef.current?._id === chat._id) {
+            setMessages(hydrated);
           }
         } catch {
           // ignore background prefetch error
         }
       })
     );
+    persistMsgCache();
   }
 
   async function refreshSessionLists(authToken = token, force = false) {
@@ -709,6 +734,11 @@ export default function App() {
   useEffect(() => {
     if (!token) return;
     let active = true;
+
+    // Connect WebSocket immediately during splash (parallel with HTTP boot fetch)
+    const sock = connectSocket(token);
+    socketRef.current = sock;
+
     (async () => {
       try {
         const [{ user: me }, { conversations }, { contacts: people }] = await Promise.all([
@@ -721,15 +751,17 @@ export default function App() {
         userRef.current = me;
         setChats(conversations);
         setContacts(people);
+        try {
+          localStorage.setItem("cf_user_cache_v1", JSON.stringify(me));
+          localStorage.setItem("cf_chats_cache_v1", JSON.stringify(conversations));
+          localStorage.setItem("cf_contacts_cache_v1", JSON.stringify(people));
+        } catch {}
         lastRefreshRef.current = Date.now();
         prefetchRecentChats(conversations, token);
 
         if (typeof Notification !== "undefined" && Notification.permission === "default") {
           Notification.requestPermission().catch(() => {});
         }
-
-        const sock = connectSocket(token);
-        socketRef.current = sock;
 
         let hasConnectedOnce = false;
         sock.on("connect", () => {
@@ -771,42 +803,60 @@ export default function App() {
           const senderId = msg.senderId?._id || msg.senderId;
           const isFromOther = senderId && senderId !== userRef.current?.id;
           const isCurrentOpen = Boolean(currentChat?._id && msgChatId === currentChat._id);
+          const targetChat = isCurrentOpen
+            ? currentChat
+            : chatsRef.current.find((c) => c._id === msgChatId);
 
-          // Notify if message is from someone else and chat isn't actively focused
-          if (isFromOther && (!isCurrentOpen || document.visibilityState !== "visible")) {
-            const targetChat = chatsRef.current.find((c) => c._id === msgChatId);
-            const savedContact = contactsRef.current.find((c) => c.id === senderId);
-            const senderName = savedContact?.nickname || msg.senderId?.name || "New message";
-            let preview = "Sent you a message";
-            if (targetChat) {
-              const k = await getConversationKey(targetChat).catch(() => null);
-              const dec = await decryptMessageObj(msg, k, null);
-              const inv = parseCallInvite(dec);
-              preview = inv ? `Started a ${inv.type.toLowerCase()} call` : dec || preview;
-            }
-            triggerNotification(senderName, preview, { chatId: msgChatId, isCall: false });
-          }
+          const convKey = isCurrentOpen
+            ? aesKeyRef.current || (await getConversationKey(currentChat))
+            : targetChat
+              ? await getConversationKey(targetChat).catch(() => null)
+              : null;
+          const text = await decryptMessageObj(
+            msg,
+            convKey,
+            isCurrentOpen ? fallbackEcdhKeyRef.current : null
+          );
+          const hydratedMsg = { ...msg, text };
 
-          if (!isCurrentOpen) return;
-
-          const convKey = aesKeyRef.current || (await getConversationKey(currentChat));
-          const text = await decryptMessageObj(msg, convKey, fallbackEcdhKeyRef.current);
-
-          setMessages((prev) => {
-            if (prev.some((m) => m._id === msg._id)) return prev;
-            // Replace optimistic temp message if it matches sender & text
-            const tempIdx = prev.findIndex(
+          // Update cache immediately for BOTH open and background chats
+          const prevCached = msgCacheRef.current[msgChatId] || [];
+          if (!prevCached.some((m) => m._id === msg._id)) {
+            const tempIdx = prevCached.findIndex(
               (m) => m._isTemp && (m.senderId?._id || m.senderId) === senderId && m.text === text
             );
-            const next =
+            const nextCached =
               tempIdx >= 0
-                ? prev.map((m, i) => (i === tempIdx ? { ...msg, text } : m))
-                : [...prev, { ...msg, text }];
-            msgCacheRef.current[currentChat._id] = next;
+                ? prevCached.map((m, i) => (i === tempIdx ? hydratedMsg : m))
+                : [...prevCached, hydratedMsg];
+            msgCacheRef.current[msgChatId] = nextCached;
+            persistMsgCache();
+            if (isCurrentOpen) setMessages(nextCached);
+          }
+
+          // Bump chat preview to top of list immediately
+          setChats((prev) => {
+            const idx = prev.findIndex((c) => c._id === msgChatId);
+            if (idx === -1) return prev;
+            const updated = {
+              ...prev[idx],
+              lastMessage: msg,
+              updatedAt: msg.createdAt || new Date().toISOString(),
+            };
+            const next = [updated, ...prev.filter((_, i) => i !== idx)];
+            try { localStorage.setItem("cf_chats_cache_v1", JSON.stringify(next)); } catch {}
             return next;
           });
 
-          if (isFromOther && document.visibilityState === "visible") {
+          if (isFromOther && (!isCurrentOpen || document.visibilityState !== "visible")) {
+            const savedContact = contactsRef.current.find((c) => c.id === senderId);
+            const senderName = savedContact?.nickname || msg.senderId?.name || "New message";
+            const inv = parseCallInvite(text);
+            const preview = inv ? `Started a ${inv.type.toLowerCase()} call` : text || "Sent you a message";
+            triggerNotification(senderName, preview, { chatId: msgChatId, isCall: false });
+          }
+
+          if (isCurrentOpen && isFromOther && document.visibilityState === "visible") {
             markChatRead(currentChat._id);
           }
         });
@@ -834,7 +884,7 @@ export default function App() {
           }
         });
 
-       sock.on("call:incoming", ({ callId, conversationId, type, fromUser }) => {
+        sock.on("call:incoming", ({ callId, conversationId, type, fromUser }) => {
           if (!callId || !fromUser?.id) return;
           const callObj = { callId, conversationId, type, fromUser };
           const callerName = fromUser.name || "Someone";
@@ -896,6 +946,7 @@ export default function App() {
         });
 
         sock.on("call:ended", ({ callId, fromUserId }) => {
+          cancelCallNotification(callId);
           setIncomingCall((prev) => (prev?.callId === callId ? null : prev));
           const active = callStateRef.current;
           if (!active || active.callId !== callId) return;
@@ -2016,6 +2067,7 @@ export default function App() {
 
   async function acceptIncomingCall(callObj = incomingCall) {
     if (!callObj) return;
+    cancelCallNotification(callObj.callId);
     setIncomingCall(null);
     setCallMuted(false);
     setCallCameraOff(false);
@@ -2057,6 +2109,7 @@ export default function App() {
 
   function declineIncomingCall() {
     if (incomingCall) {
+      cancelCallNotification(incomingCall.callId);
       socketRef.current?.emit("call:decline", {
         callId: incomingCall.callId,
         toUserId: incomingCall.fromUser.id,
@@ -2382,6 +2435,11 @@ export default function App() {
   async function handleLogout() {
     await firebaseSignOut().catch(() => {});
     localStorage.removeItem("cf_token");
+    localStorage.removeItem("cf_user_cache_v1");
+    localStorage.removeItem("cf_chats_cache_v1");
+    localStorage.removeItem("cf_contacts_cache_v1");
+    localStorage.removeItem("cf_msgs_cache_v1");
+    msgCacheRef.current = {};
     disconnectSocket();
     setToken("");
     setUser(null);
