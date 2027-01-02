@@ -492,6 +492,28 @@ function isBirthdayToday(dobStr = "") {
   return Number(m[2]) === now.getMonth() + 1 && Number(m[3]) === now.getDate();
 }
 
+const APP_VERSION = (import.meta.env.VITE_APP_VERSION || "v1.0.0").trim();
+const GITHUB_RELEASES_API = "https://api.github.com/repos/jaswin-dev/chatfree-frontend/releases/latest";
+
+function isNewerVersion(latestTag = "", currentTag = "") {
+  const parse = (v) =>
+    String(v || "")
+      .trim()
+      .replace(/^v/i, "")
+      .split(".")
+      .map((n) => parseInt(n, 10) || 0);
+  const a = parse(latestTag);
+  const b = parse(currentTag);
+  const len = Math.max(a.length, b.length, 3);
+  for (let i = 0; i < len; i += 1) {
+    const x = a[i] || 0;
+    const y = b[i] || 0;
+    if (x > y) return true;
+    if (x < y) return false;
+  }
+  return false;
+}
+
 export default function App() {
   // Theme (managed in Settings + Auth screen)
   const [dark, setDark] = useState(() => localStorage.getItem("cf_theme") !== "light");
@@ -687,6 +709,11 @@ export default function App() {
   const [loginPairCode, setLoginPairCode] = useState("");
   const [loginPairStatus, setLoginPairStatus] = useState("idle");
   const pairSocketRef = useRef(null);
+  const [updateInfo, setUpdateInfo] = useState(null);
+  const [updateDismissedThisLaunch, setUpdateDismissedThisLaunch] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState(null);
+  const [updateStatusText, setUpdateStatusText] = useState("");
+  const [updateReadyUrl, setUpdateReadyUrl] = useState("");
   const [avatarLightbox, setAvatarLightbox] = useState(null);
   const [msgSound, setMsgSound] = useState(() => localStorage.getItem("cf_msg_sound") || "chime");
   const [callSound, setCallSound] = useState(() => localStorage.getItem("cf_call_sound") || "classic");
@@ -1412,6 +1439,124 @@ export default function App() {
       showToast(`Sent birthday note to ${targets.length} chats!`);
     } finally {
       setBdaySending(false);
+    }
+  }
+
+  // Check GitHub Releases on every app launch until user updates to latest version
+  useEffect(() => {
+    const ua = typeof navigator !== "undefined" ? navigator.userAgent || "" : "";
+    const isNative = typeof window !== "undefined" && Boolean(window.Capacitor?.isNativePlatform?.());
+    const isElectron = /electron/i.test(ua);
+    if (!isNative && !isElectron) return;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(GITHUB_RELEASES_API, {
+          headers: { Accept: "application/vnd.github+json" },
+          cache: "no-store",
+        });
+        if (!res.ok) return;
+        const rel = await res.json();
+        const latestTag = String(rel?.tag_name || "").trim();
+        if (!latestTag || !isNewerVersion(latestTag, APP_VERSION)) return;
+
+        const assets = Array.isArray(rel?.assets) ? rel.assets : [];
+        const isIos = /iphone|ipad|ipod/i.test(ua);
+        const isAndroid = /android/i.test(ua);
+        const apkAsset = assets.find((a) => /\.apk$/i.test(a?.name || ""));
+        const ipaAsset = assets.find((a) => /\.ipa$/i.test(a?.name || ""));
+        const downloadUrl =
+          (isAndroid && apkAsset?.browser_download_url) ||
+          (isIos && ipaAsset?.browser_download_url) ||
+          rel?.html_url ||
+          "https://github.com/jaswin-dev/chatfree-frontend/releases/latest";
+
+        if (!cancelled) {
+          setUpdateInfo({
+            version: latestTag,
+            notes: rel?.body || "",
+            downloadUrl,
+            releaseUrl: rel?.html_url || downloadUrl,
+          });
+        }
+      } catch {
+        // silent offline fallback
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function handleUpdateNow() {
+    if (!updateInfo?.downloadUrl || updateProgress !== null) return;
+    const url = updateInfo.downloadUrl;
+    const fileName = /\.ipa$/i.test(url)
+      ? `ChatFree-${updateInfo.version}.ipa`
+      : `ChatFree-${updateInfo.version}.apk`;
+
+    setUpdateProgress(2);
+    setUpdateStatusText("Starting download…");
+    setUpdateReadyUrl("");
+
+    try {
+      const res = await fetch(url);
+      if (!res.ok || !res.body) throw new Error("Direct stream unavailable");
+
+      const total = Number(res.headers.get("content-length") || 0);
+      const reader = res.body.getReader();
+      const chunks = [];
+      let received = 0;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          chunks.push(value);
+          received += value.length;
+          if (total > 0) {
+            const pct = Math.min(99, Math.round((received / total) * 100));
+            setUpdateProgress(pct);
+            setUpdateStatusText(
+              `Downloading ${(received / (1024 * 1024)).toFixed(1)} / ${(total / (1024 * 1024)).toFixed(1)} MB`
+            );
+          } else {
+            setUpdateProgress((p) => Math.min(95, (p || 5) + 4));
+            setUpdateStatusText(`Downloading ${(received / (1024 * 1024)).toFixed(1)} MB…`);
+          }
+        }
+      }
+
+      const blob = new Blob(chunks, {
+        type: /\.apk$/i.test(fileName)
+          ? "application/vnd.android.package-archive"
+          : "application/octet-stream",
+      });
+      const objUrl = URL.createObjectURL(blob);
+      setUpdateProgress(100);
+      setUpdateReadyUrl(objUrl);
+      setUpdateStatusText("Download complete — open file to install");
+
+      const a = document.createElement("a");
+      a.href = objUrl;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } catch {
+      // Fallback for GitHub redirect CORS: hand off cleanly to system downloader
+      setUpdateProgress(100);
+      setUpdateReadyUrl(url);
+      setUpdateStatusText("Downloading in your device bar — tap it to install");
+      const a = document.createElement("a");
+      a.href = url;
+      a.target = "_blank";
+      a.rel = "noreferrer";
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
     }
   }
 
@@ -6642,6 +6787,75 @@ export default function App() {
                   {msg}
                 </button>
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* IN-APP UPDATE AVAILABLE MODAL (shows every app open until updated) */}
+      {updateInfo && !updateDismissedThisLaunch && (
+        <div className="fixed inset-0 z-[90] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-white dark:bg-[#0d1116] border border-black/5 dark:border-white/10 rounded-3xl p-6 text-center space-y-4 shadow-2xl">
+            <div className="mx-auto w-14 h-14 rounded-2xl bg-cf-accent/15 text-cf-accent flex items-center justify-center">
+              <Download className="w-7 h-7" />
+            </div>
+            <div className="space-y-1">
+              <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                Update Available ({updateInfo.version})
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                You are on {APP_VERSION}. Update to the latest version of ChatFree for new features and fixes.
+              </p>
+            </div>
+            {updateProgress !== null && (
+              <div className="space-y-1.5 text-left pt-1">
+                <div className="flex items-center justify-between text-[11px] font-semibold">
+                  <span className="text-slate-600 dark:text-slate-300 truncate">{updateStatusText}</span>
+                  <span className="text-cf-accent shrink-0 ml-2">{updateProgress}%</span>
+                </div>
+                <div className="w-full h-2 rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
+                  <div
+                    className="h-full bg-cf-accent rounded-full transition-all duration-200"
+                    style={{ width: `${updateProgress}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-2 pt-1">
+              {updateProgress === 100 && updateReadyUrl ? (
+                <a
+                  href={updateReadyUrl}
+                  download={`ChatFree-${updateInfo.version}.apk`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="w-full py-3 rounded-2xl bg-cf-accent hover:bg-cf-accentDark text-white text-xs font-semibold flex items-center justify-center gap-2 transition"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Install New Version ({updateInfo.version})</span>
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  disabled={updateProgress !== null && updateProgress < 100}
+                  onClick={handleUpdateNow}
+                  className="w-full py-3 rounded-2xl bg-cf-accent hover:bg-cf-accentDark disabled:opacity-60 text-white text-xs font-semibold flex items-center justify-center gap-2 transition"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>
+                    {updateProgress !== null && updateProgress < 100
+                      ? `Updating… ${updateProgress}%`
+                      : "Update Now"}
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setUpdateDismissedThisLaunch(true)}
+                className="w-full py-2.5 rounded-2xl bg-slate-100 dark:bg-white/10 hover:opacity-80 text-xs font-semibold text-slate-600 dark:text-slate-300 transition"
+              >
+                Later
+              </button>
             </div>
           </div>
         </div>
