@@ -107,16 +107,33 @@ jobs:
           npx cap sync android
 
       - name: Restore fixed Android debug keystore
+        working-directory: ${{ steps.dir.outputs.path }}/android
         env:
           ANDROID_DEBUG_KEYSTORE: ${{ secrets.ANDROID_DEBUG_KEYSTORE }}
         run: |
-          if [ -n "$ANDROID_DEBUG_KEYSTORE" ]; then
-            mkdir -p "$HOME/.android"
-            printf '%s' "$ANDROID_DEBUG_KEYSTORE" | tr -d '\n\r ' | base64 --decode > "$HOME/.android/debug.keystore"
-            keytool -list -v -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -storepass android | grep -E "SHA1:|SHA256:" || true
-          else
-            echo "WARNING: ANDROID_DEBUG_KEYSTORE secret is not set; using ephemeral debug keystore."
+          if [ -z "$ANDROID_DEBUG_KEYSTORE" ]; then
+            echo "ERROR: ANDROID_DEBUG_KEYSTORE secret is missing!"
+            exit 1
           fi
+          mkdir -p "$HOME/.android"
+          printf '%s' "$ANDROID_DEBUG_KEYSTORE" | tr -d '\n\r ' | base64 --decode > app/debug.keystore
+          cp app/debug.keystore "$HOME/.android/debug.keystore"
+          python3 - << 'EOF'
+          p = "app/build.gradle"
+          s = open(p).read()
+          if "storeFile file('debug.keystore')" not in s:
+              block = """signingConfigs {
+                  debug {
+                      storeFile file('debug.keystore')
+                      storePassword 'android'
+                      keyAlias 'androiddebugkey'
+                      keyPassword 'android'
+                  }
+              }
+              buildTypes {"""
+              s = s.replace("buildTypes {", block, 1)
+              open(p, "w").write(s)
+          EOF
 
       - name: Build Android APK
         working-directory: ${{ steps.dir.outputs.path }}/android
@@ -125,6 +142,8 @@ jobs:
           ./gradlew assembleDebug --no-daemon
           mkdir -p "$GITHUB_WORKSPACE/release-output"
           cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/release-output/ChatFree-Android.apk"
+          echo "=== FINAL APK CERT ==="
+          keytool -printcert -jarfile "$GITHUB_WORKSPACE/release-output/ChatFree-Android.apk" | grep -E "SHA1:|SHA256:"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
