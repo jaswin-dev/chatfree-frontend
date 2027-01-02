@@ -4,9 +4,19 @@
       "source": "/__/auth/:path*",
       "destination": "https://chatfree-d9e7b.firebaseapp.com/__/auth/:path*"
     },
+    {
+      "source": "/__/firebase/:path*",
+      "destination": "https://chatfree-d9e7b.firebaseapp.com/__/firebase/:path*"
+    },
     { "source": "/(.*)", "destination": "/index.html" }
   ],
   "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "Cross-Origin-Opener-Policy", "value": "same-origin-allow-popups" }
+      ]
+    },
     {
       "source": "/assets/(.*)",
       "headers": [

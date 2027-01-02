@@ -1,6 +1,9 @@
 import { initializeApp } from "firebase/app";
 import {
-  getAuth,
+  initializeAuth,
+  indexedDBLocalPersistence,
+  browserLocalPersistence,
+  browserPopupRedirectResolver,
   RecaptchaVerifier,
   signInWithPhoneNumber,
   GoogleAuthProvider,
@@ -21,7 +24,10 @@ const firebaseConfig = {
 };
 
 const app = initializeApp(firebaseConfig);
-export const auth = getAuth(app);
+export const auth = initializeAuth(app, {
+  persistence: [indexedDBLocalPersistence, browserLocalPersistence],
+  popupRedirectResolver: browserPopupRedirectResolver,
+});
 
 let recaptchaVerifier = null;
 
@@ -52,7 +58,8 @@ export async function confirmFirebasePhoneOtp(confirmationResult, code) {
 
 export async function signInWithFirebaseGoogle() {
   const provider = new GoogleAuthProvider();
-  const cred = await signInWithPopup(auth, provider);
+  provider.setCustomParameters({ prompt: "select_account" });
+  const cred = await signInWithPopup(auth, provider, browserPopupRedirectResolver);
   return cred.user.getIdToken();
 }
 
