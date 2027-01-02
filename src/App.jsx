@@ -465,8 +465,25 @@ const CHAT_SHAPE_PRESETS = [
 ];
 
 const APP_ICON_OPTIONS = [
-  { id: "default", label: "Default", src: "/logo.jpg" },
+  { id: "default", label: "Default", src: "./logo.jpg", banner: "./brand-banner.jpg", barColor: "#00a884" },
+  { id: "sunset", label: "Sunset", src: "./logo-sunset.jpg", banner: "./banner-sunset.png", barColor: "#ff6b35" },
+  { id: "violet", label: "Violet", src: "./logo-violet.jpg", banner: "./banner-violet.png", barColor: "#7c3aed" },
+  { id: "neon", label: "Neon", src: "./logo-neon.jpg", banner: "./banner-neon.png", barColor: "#06b6d4" },
+  { id: "royal", label: "Royal", src: "./logo-royal.jpg", banner: "./banner-royal.png", barColor: "#c99b3b" },
 ];
+
+const CHAT_FONT_PRESETS = [
+  { id: "default", label: "System", family: "inherit" },
+  { id: "inter", label: "Clean Sans", family: "'Inter', 'SF Pro Text', -apple-system, sans-serif" },
+  { id: "serif", label: "Classic Serif", family: "Georgia, 'Times New Roman', serif" },
+  { id: "mono", label: "Monospace", family: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace" },
+  { id: "rounded", label: "Rounded", family: "'SF Pro Rounded', 'Nunito', 'Quicksand', ui-rounded, sans-serif" },
+  { id: "editorial", label: "Editorial", family: "'Palatino Linotype', 'Book Antiqua', Palatino, serif" },
+  { id: "handwriting", label: "Handwritten", family: "'Bradley Hand', 'Segoe Print', 'Chalkboard SE', cursive" },
+  { id: "condensed", label: "Condensed", family: "'Arial Narrow', 'Roboto Condensed', 'Helvetica Neue', sans-serif" },
+];
+
+const DOUBLE_TAP_EMOJI_PRESETS = ["❤️", "👍", "😂", "🔥", "😮", "😍", "🎉", "🙏"];
 
 const BIRTHDAY_WISHES = [
   "Happy Birthday! Wishing you an amazing year ahead! 🎉🎂",
@@ -689,7 +706,23 @@ export default function App() {
   const [customShape, setCustomShape] = useState(() => {
     try { return JSON.parse(localStorage.getItem("cf_chat_shape_custom") || "null"); } catch { return null; }
   });
-  const [appIconId, setAppIconId] = useState("default");
+  const [appIconId, setAppIconId] = useState(() => localStorage.getItem("cf_app_icon_id") || "default");
+  const [myFontId, setMyFontId] = useState(() => localStorage.getItem("cf_my_font") || "default");
+  const [myCustomFont, setMyCustomFont] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("cf_my_font_custom") || "null"); } catch { return null; }
+  });
+  const [otherFontId, setOtherFontId] = useState(() => localStorage.getItem("cf_other_font") || "default");
+  const [otherCustomFont, setOtherCustomFont] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("cf_other_font_custom") || "null"); } catch { return null; }
+  });
+  const [fontTargetTab, setFontTargetTab] = useState("mine");
+  const [doubleTapEmoji, setDoubleTapEmoji] = useState(() => localStorage.getItem("cf_double_tap_emoji") || "❤️");
+  const [doubleTapCustomInput, setDoubleTapCustomInput] = useState("");
+  const [contactDeleteTarget, setContactDeleteTarget] = useState(null);
+  const [showGlobalStarred, setShowGlobalStarred] = useState(false);
+  const [favMessagesMap, setFavMessagesMap] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("cf_fav_msgs_data_v1") || "{}"); } catch { return {}; }
+  });
   const [userDob, setUserDob] = useState(() => localStorage.getItem("cf_user_dob") || "");
   const [contactDobs, setContactDobs] = useState(() => {
     try { return JSON.parse(localStorage.getItem("cf_contact_dobs_v1") || "{}"); } catch { return {}; }
@@ -860,7 +893,7 @@ export default function App() {
       } else if (window.chatfreeDesktop?.notify) {
         window.chatfreeDesktop.notify(title, body);
       } else if (typeof Notification !== "undefined" && Notification.permission === "granted") {
-        new Notification(title, { body, icon: "./logo.jpg" });
+        new Notification(title, { body, icon: activeAppIcon.src });
       }
     } catch {
       // ignore notification error
@@ -1112,6 +1145,130 @@ export default function App() {
     return CHAT_SHAPE_PRESETS.find((s) => s.id === chatShapeId) || CHAT_SHAPE_PRESETS[0];
   }, [chatShapeId, customShape]);
 
+  const activeMyFontFamily = useMemo(() => {
+    if (myFontId === "custom" && myCustomFont?.family) return myCustomFont.family;
+    return (CHAT_FONT_PRESETS.find((f) => f.id === myFontId) || CHAT_FONT_PRESETS[0]).family;
+  }, [myFontId, myCustomFont]);
+
+  const activeOtherFontFamily = useMemo(() => {
+    if (otherFontId === "custom" && otherCustomFont?.family) return otherCustomFont.family;
+    return (CHAT_FONT_PRESETS.find((f) => f.id === otherFontId) || CHAT_FONT_PRESETS[0]).family;
+  }, [otherFontId, otherCustomFont]);
+
+  const activeAppIcon = useMemo(
+    () => APP_ICON_OPTIONS.find((ic) => ic.id === appIconId) || APP_ICON_OPTIONS[0],
+    [appIconId]
+  );
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("cf_app_icon_id", activeAppIcon.id);
+    } catch {}
+    // Instantly update browser/PWA/Electron favicon & touch icon on this device only
+    try {
+      const iconHref = activeAppIcon.src;
+      let link = document.querySelector("link[rel~='icon']");
+      if (!link) {
+        link = document.createElement("link");
+        link.rel = "icon";
+        document.head.appendChild(link);
+      }
+      link.href = iconHref;
+      let apple = document.querySelector("link[rel='apple-touch-icon']");
+      if (!apple) {
+        apple = document.createElement("link");
+        apple.rel = "apple-touch-icon";
+        document.head.appendChild(apple);
+      }
+      apple.href = iconHref;
+    } catch {}
+  }, [activeAppIcon]);
+
+  function handleSelectAppIcon(id) {
+    setAppIconId(id);
+    const picked = APP_ICON_OPTIONS.find((ic) => ic.id === id) || APP_ICON_OPTIONS[0];
+    showToast(`App icon changed to ${picked.label}`);
+  }
+
+  function handlePreviewOpeningAnimation() {
+    setShowSettings(false);
+    setSplashFading(false);
+    setShowSplash(true);
+    setTimeout(() => setSplashFading(true), 2200);
+    setTimeout(() => setShowSplash(false), 2700);
+  }
+
+  function handleImportChatFont(side, e) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    const isJson = file.name.toLowerCase().endsWith(".json");
+    if (isJson) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = JSON.parse(String(reader.result || "{}"));
+          if (!parsed.family && !parsed.dataUrl) {
+            showToast("Invalid font JSON (needs family or dataUrl)");
+            return;
+          }
+          const fam = parsed.dataUrl
+            ? side === "mine" ? "CFCustomMyFont" : "CFCustomOtherFont"
+            : String(parsed.family);
+          const payload = {
+            name: String(parsed.name || file.name.replace(/\.json$/i, "")),
+            family: fam,
+            dataUrl: parsed.dataUrl || "",
+          };
+          if (side === "mine") {
+            setMyCustomFont(payload);
+            setMyFontId("custom");
+            localStorage.setItem("cf_my_font_custom", JSON.stringify(payload));
+            localStorage.setItem("cf_my_font", "custom");
+          } else {
+            setOtherCustomFont(payload);
+            setOtherFontId("custom");
+            localStorage.setItem("cf_other_font_custom", JSON.stringify(payload));
+            localStorage.setItem("cf_other_font", "custom");
+          }
+          showToast(`Imported font "${payload.name}"`);
+        } catch {
+          showToast("Could not parse font JSON");
+        }
+      };
+      reader.readAsText(file);
+      return;
+    }
+    if (file.size > 2.5 * 1024 * 1024) {
+      showToast("Font file must be under 2.5 MB");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || "");
+      const cleanName = file.name.replace(/\.(ttf|otf|woff2?|json)$/i, "");
+      const fam = side === "mine" ? "CFCustomMyFont" : "CFCustomOtherFont";
+      const payload = { name: cleanName, family: `'${fam}', sans-serif`, rawFamily: fam, dataUrl };
+      try {
+        if (side === "mine") {
+          setMyCustomFont(payload);
+          setMyFontId("custom");
+          localStorage.setItem("cf_my_font_custom", JSON.stringify(payload));
+          localStorage.setItem("cf_my_font", "custom");
+        } else {
+          setOtherCustomFont(payload);
+          setOtherFontId("custom");
+          localStorage.setItem("cf_other_font_custom", JSON.stringify(payload));
+          localStorage.setItem("cf_other_font", "custom");
+        }
+        showToast(`Imported font "${cleanName}"`);
+      } catch {
+        showToast("Font too large for local storage");
+      }
+    };
+    reader.readAsDataURL(file);
+  }
+
   const chatWallpaperStyle = useMemo(() => {
     if (chatWallpaperId === "custom" && customWallpaperUrl) {
       return {
@@ -1139,7 +1296,15 @@ export default function App() {
     const acDark = activeThemeObj.accentDark || ac;
     const outDark = activeThemeObj.outDark || "#004437";
     const outLight = activeThemeObj.outLight || "#d9fdd3";
+    const myFontFace = myCustomFont?.dataUrl
+      ? `@font-face { font-family: 'CFCustomMyFont'; src: url("${myCustomFont.dataUrl}"); font-display: swap; }`
+      : "";
+    const otherFontFace = otherCustomFont?.dataUrl
+      ? `@font-face { font-family: 'CFCustomOtherFont'; src: url("${otherCustomFont.dataUrl}"); font-display: swap; }`
+      : "";
     st.textContent = `
+      ${myFontFace}
+      ${otherFontFace}
       html.dark, html.dark body { background-color: #000000 !important; }
       html.dark .dark\:bg-cf-bgDark { background-color: #000000 !important; }
       html.dark .dark\:bg-cf-panelDark { background-color: #07090c !important; }
@@ -1154,7 +1319,7 @@ export default function App() {
       html.dark .dark\:bg-cf-outDark { background-color: ${outDark} !important; }
       html.dark .chat-pattern { background-color: #000000; }
     `;
-  }, [dark, activeThemeObj]);
+  }, [dark, activeThemeObj, myCustomFont, otherCustomFont]);
 
   // Mobile hardware / gesture Back button navigation (Capacitor Android + browser popstate)
   const navBackRef = useRef(() => false);
@@ -1674,6 +1839,14 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem("cf_fav_msgs", JSON.stringify(favMessageIds));
   }, [favMessageIds]);
+
+  useEffect(() => {
+    try { localStorage.setItem("cf_fav_msgs_data_v1", JSON.stringify(favMessagesMap)); } catch {}
+  }, [favMessagesMap]);
+
+  useEffect(() => {
+    try { localStorage.setItem("cf_double_tap_emoji", doubleTapEmoji); } catch {}
+  }, [doubleTapEmoji]);
 
   useEffect(() => {
     localStorage.setItem("cf_custom_emojis_v1", JSON.stringify(customEmojis));
@@ -2592,6 +2765,56 @@ export default function App() {
     }
   }
 
+  async function handleDeleteContact(contact) {
+    if (!contact?.id) return;
+    const contactId = String(contact.id);
+    setContactDeleteTarget(null);
+
+    // 1. Optimistically remove from contacts list & cache
+    setContacts((prev) => {
+      const next = prev.filter((c) => String(c.id) !== contactId);
+      try { localStorage.setItem("cf_contacts_cache_v1", JSON.stringify(next)); } catch {}
+      return next;
+    });
+
+    // 2. Find any 1-on-1 direct chats with this contact and remove them too
+    const matchingChats = chats.filter(
+      (ch) => !ch.isGroup && String(getPeer(ch)?._id || "") === contactId
+    );
+    if (matchingChats.length > 0) {
+      const matchIds = new Set(matchingChats.map((ch) => ch._id));
+      setChats((prev) => {
+        const next = prev.filter((ch) => !matchIds.has(ch._id));
+        try { localStorage.setItem("cf_chats_cache_v1", JSON.stringify(next)); } catch {}
+        return next;
+      });
+      matchingChats.forEach((ch) => {
+        delete msgCacheRef.current[ch._id];
+      });
+      if (activeChatRef.current?._id && matchIds.has(activeChatRef.current._id)) {
+        setActiveChat(null);
+        setMessages([]);
+      }
+    }
+
+    // 3. Persist deletion on backend (contact + matching direct chat(s))
+    try {
+      await Promise.allSettled([
+        apiRequest(`/api/auth/contacts/${contactId}`, { method: "DELETE", token }),
+        ...matchingChats.map((ch) =>
+          apiRequest(`/api/chats/${ch._id}`, { method: "DELETE", token })
+        ),
+      ]);
+      showToast(
+        matchingChats.length > 0
+          ? `Deleted ${contact.name} and chat`
+          : `Deleted ${contact.name} from contacts`
+      );
+    } catch {
+      showToast("Contact removed");
+    }
+  }
+
   // Swipe right-to-left & long-press handlers for chat rows
   function getEventXY(e) {
     const t = e.touches?.[0] || e.changedTouches?.[0] || e;
@@ -3386,7 +3609,7 @@ export default function App() {
     const now = Date.now();
     if (lastTapRef.current.id === msg._id && now - lastTapRef.current.time < 300) {
       lastTapRef.current = { id: null, time: 0 };
-      handleReact(msg._id, "❤️");
+      handleReact(msg._id, doubleTapEmoji || "❤️");
       setQuickBarMsgId(msg._id);
     } else {
       lastTapRef.current = { id: msg._id, time: now };
@@ -3404,12 +3627,79 @@ export default function App() {
   }
 
   function handleToggleFavoriteMsg(msg) {
-    setFavMessageIds((prev) => {
-      const exists = prev.includes(msg._id);
-      showToast(exists ? "Removed from Favorites" : "Added to Favorites");
-      return exists ? prev.filter((id) => id !== msg._id) : [msg._id, ...prev];
+    const exists = favMessageIds.includes(msg._id);
+    setFavMessageIds((prev) =>
+      exists ? prev.filter((id) => id !== msg._id) : [msg._id, ...prev]
+    );
+    setFavMessagesMap((prev) => {
+      const next = { ...prev };
+      if (exists) {
+        delete next[msg._id];
+      } else {
+        const senderId = String(msg.sender?._id || msg.sender || "");
+        const senderName =
+          senderId === String(user?.id)
+            ? "You"
+            : msg.sender?.name || getChatTitle(activeChat) || "Contact";
+        next[msg._id] = {
+          _id: msg._id,
+          text: msg.text || "",
+          conversationId: msg.conversationId || activeChat?._id || "",
+          chatTitle: activeChat ? getChatTitle(activeChat) : senderName,
+          senderName,
+          createdAt: msg.createdAt || new Date().toISOString(),
+        };
+      }
+      return next;
     });
+    showToast(exists ? "Removed from Starred" : "Added to Starred");
     setActionMsg(null);
+  }
+
+  function handleUseStarredMessage(sm) {
+    if (!sm?.text) return;
+    if (!activeChat && sm.conversationId) {
+      const targetChat = chats.find((c) => c._id === sm.conversationId);
+      if (targetChat) {
+        setTab(targetChat.isPrivate ? "private" : "chats");
+        openChat(targetChat, Boolean(targetChat.isPrivate));
+      }
+    }
+    setDraft((prev) => (prev ? `${prev} ${sm.text}` : sm.text));
+    setShowFavorites(false);
+    setShowGlobalStarred(false);
+    setShowSettings(false);
+    setTimeout(() => {
+      if (textareaRef.current) {
+        textareaRef.current.focus();
+        autoResizeComposer(textareaRef.current);
+      }
+    }, 100);
+  }
+
+  async function handleQuickSendStarredMessage(sm) {
+    if (!sm?.text || !activeChat?._id) {
+      handleUseStarredMessage(sm);
+      return;
+    }
+    setShowFavorites(false);
+    const text = sm.text;
+    const convKey = await getConversationKey(activeChat);
+    if (devConfig.enableE2EE && convKey) {
+      const { ciphertext, iv } = await encryptText(convKey, text);
+      socketRef.current?.emit("message:send", {
+        conversationId: activeChat._id,
+        isEncrypted: true,
+        ciphertext,
+        iv,
+      });
+    } else {
+      socketRef.current?.emit("message:send", {
+        conversationId: activeChat._id,
+        isEncrypted: false,
+        text,
+      });
+    }
   }
 
   async function handleForwardToChat(targetChat) {
@@ -3620,6 +3910,29 @@ export default function App() {
     [messages, favMessageIds]
   );
 
+  const allStarredMessages = useMemo(() => {
+    const byId = new Map();
+    messages.forEach((m) => {
+      if (favMessageIds.includes(m._id)) {
+        byId.set(m._id, {
+          ...m,
+          conversationId: m.conversationId || activeChat?._id || "",
+          chatTitle: activeChat ? getChatTitle(activeChat) : "",
+          senderName:
+            String(m.sender?._id || m.sender || "") === String(user?.id)
+              ? "You"
+              : m.sender?.name || (activeChat ? getChatTitle(activeChat) : "Contact"),
+        });
+      }
+    });
+    favMessageIds.forEach((id) => {
+      if (!byId.has(id) && favMessagesMap[id]) {
+        byId.set(id, favMessagesMap[id]);
+      }
+    });
+    return favMessageIds.map((id) => byId.get(id)).filter(Boolean);
+  }, [messages, favMessageIds, favMessagesMap, activeChat, user?.id]);
+
   // ===================== 4-SECOND OPENING SPLASH ANIMATION =====================
   if (showSplash) {
     return (
@@ -3630,12 +3943,15 @@ export default function App() {
       >
         <div className="cf-splash-logo flex flex-col items-center gap-6 max-w-md w-full">
           <img
-            src="./brand-banner.jpg"
+            src={activeAppIcon.banner}
             alt={ENV_DEV_CONFIG.APP_NAME}
             className="w-72 sm:w-96 max-w-[85vw] h-auto object-contain select-none"
           />
           <div className="w-44 h-1 rounded-full bg-slate-100 overflow-hidden">
-            <div className="h-full bg-cf-accent rounded-full cf-splash-bar" />
+            <div
+              className="h-full rounded-full cf-splash-bar"
+              style={{ backgroundColor: activeAppIcon.barColor }}
+            />
           </div>
         </div>
       </div>
@@ -3650,7 +3966,7 @@ export default function App() {
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
               <img
-                src="./logo.jpg"
+                src={activeAppIcon.src}
                 alt={ENV_DEV_CONFIG.APP_NAME}
                 className="w-10 h-10 rounded-xl object-cover shadow-sm shrink-0"
               />
@@ -3704,7 +4020,7 @@ export default function App() {
                       className="w-44 h-44 object-contain rounded-lg"
                     />
                     <img
-                      src="./logo.jpg"
+                      src={activeAppIcon.src}
                       alt="ChatFree"
                       className="w-9 h-9 rounded-xl object-cover border-2 border-white shadow-md absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2"
                     />
@@ -4127,6 +4443,17 @@ export default function App() {
                                 className="p-2 rounded-xl bg-slate-100 dark:bg-white/10 hover:opacity-80 text-slate-600 dark:text-slate-300 transition"
                               >
                                 <Lock className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setContactDeleteTarget(c);
+                                }}
+                                title="Delete contact & chat"
+                                className="p-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-500 transition"
+                              >
+                                <Trash2 className="w-4 h-4" />
                               </button>
                             </div>
                           </div>
@@ -4646,6 +4973,7 @@ export default function App() {
                           : dark
                             ? activeThemeObj.inTextDark || "#f1f5f9"
                             : activeThemeObj.inTextLight || "#0f172a",
+                        fontFamily: mine ? activeMyFontFamily : activeOtherFontFamily,
                       }}
                       className={`max-w-[82%] sm:max-w-[70%] px-3.5 py-2 text-sm shadow-sm cursor-pointer ${
                         mine
@@ -5076,12 +5404,45 @@ export default function App() {
                       Starred Messages
                     </div>
                     {starredMessages.length === 0 ? (
-                      <div className="text-xs text-slate-400">Long-press a message to favorite it.</div>
+                      <div className="text-xs text-slate-400">Long-press a message to star it.</div>
                     ) : (
                       <div className="space-y-1.5 text-xs">
                         {starredMessages.map((sm) => (
-                          <div key={sm._id} className="p-2 rounded-lg bg-slate-100 dark:bg-cf-hoverDark truncate">
-                            {sm.text}
+                          <div
+                            key={sm._id}
+                            onClick={() => handleUseStarredMessage(sm)}
+                            className="p-2 rounded-xl bg-slate-100 dark:bg-cf-hoverDark hover:bg-cf-accent/10 cursor-pointer flex items-center justify-between gap-2 transition"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate font-medium text-slate-800 dark:text-slate-100">
+                                {sm.text || "Media message"}
+                              </div>
+                              <div className="text-[10px] text-slate-400 mt-0.5">
+                                Tap to insert • {formatTime(sm.createdAt)}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleQuickSendStarredMessage(sm);
+                              }}
+                              className="p-1.5 rounded-lg bg-cf-accent hover:bg-cf-accentDark text-white shrink-0 transition"
+                              title="Send immediately"
+                            >
+                              <SendHorizontal className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleToggleFavoriteMsg(sm);
+                              }}
+                              className="p-1 rounded-lg hover:bg-black/10 dark:hover:bg-white/10 text-slate-400 shrink-0"
+                              title="Unstar"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
                           </div>
                         ))}
                       </div>
@@ -5194,7 +5555,7 @@ export default function App() {
           <div className="flex-1 flex flex-col items-center justify-center gap-4 p-6 text-slate-500 text-sm chat-pattern">
             <div className="bg-white rounded-3xl px-7 py-5 shadow-lg border border-slate-200/70">
               <img
-                src="./brand-banner.jpg"
+                src={activeAppIcon.banner}
                 alt={ENV_DEV_CONFIG.APP_NAME}
                 className="w-56 sm:w-64 h-auto object-contain select-none"
               />
@@ -5402,7 +5763,7 @@ export default function App() {
                       onClick={() => {
                         setShowSettings(false);
                         setSettingsPage("main");
-                        setShowFavorites(true);
+                        setShowGlobalStarred(true);
                       }}
                       className="w-full flex items-center gap-3.5 px-3.5 py-3 hover:bg-slate-50 dark:hover:bg-[#141a22] transition text-left"
                     >
@@ -5746,7 +6107,7 @@ export default function App() {
                                   className="w-40 h-40 object-contain rounded-lg"
                                 />
                                 <img
-                                  src="./logo.jpg"
+                                  src={activeAppIcon.src}
                                   alt="ChatFree"
                                   className="w-8 h-8 rounded-lg object-cover border-2 border-white shadow-md absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2"
                                 />
@@ -5887,6 +6248,7 @@ export default function App() {
                           color: dark
                             ? activeThemeObj.inTextDark || "#f1f5f9"
                             : activeThemeObj.inTextLight || "#0f172a",
+                          fontFamily: activeOtherFontFamily,
                         }}
                         className="px-3.5 py-2 text-xs bg-white dark:bg-[#0e1217] shadow-sm max-w-[75%]"
                       >
@@ -5904,6 +6266,7 @@ export default function App() {
                           color: dark
                             ? activeThemeObj.outTextDark || "#ffffff"
                             : activeThemeObj.outTextLight || "#0f172a",
+                          fontFamily: activeMyFontFamily,
                         }}
                         className="px-3.5 py-2 text-xs shadow-sm max-w-[75%]"
                       >
@@ -6036,28 +6399,157 @@ export default function App() {
                   </div>
 
                   {/* App Icon (built-in selection only — no import) */}
+                                    {/* Message Fonts (My Messages & Other People + Import) */}
                   <div className="rounded-2xl bg-white dark:bg-[#0d1116] border border-black/5 dark:border-white/5 p-4 space-y-3">
-                    <span className="text-sm font-semibold block">App Icon</span>
-                    <div className="flex items-center gap-3">
-                      {APP_ICON_OPTIONS.map((ic) => (
-                        <button
-                          key={ic.id}
-                          type="button"
-                          onClick={() => setAppIconId(ic.id)}
-                          className={`flex flex-col items-center gap-1.5 p-2 rounded-2xl border transition ${
-                            appIconId === ic.id
-                              ? "border-cf-accent bg-cf-accent/10"
-                              : "border-slate-200 dark:border-white/10"
-                          }`}
-                        >
-                          <img
-                            src={ic.src}
-                            alt={ic.label}
-                            className="w-12 h-12 rounded-2xl object-cover shadow-md"
-                          />
-                          <span className="text-[11px] font-medium">{ic.label}</span>
-                        </button>
-                      ))}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-semibold">Message Fonts</span>
+                      <label className="px-2.5 py-1 rounded-full bg-slate-100 dark:bg-white/10 hover:opacity-80 text-[11px] font-semibold cursor-pointer flex items-center gap-1 transition">
+                        <Upload className="w-3 h-3" />
+                        <span>Import</span>
+                        <input
+                          type="file"
+                          accept=".ttf,.otf,.woff,.woff2,.json"
+                          onChange={(e) => handleImportChatFont(fontTargetTab, e)}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-white/5">
+                      <button
+                        type="button"
+                        onClick={() => setFontTargetTab("mine")}
+                        className={`py-1.5 rounded-lg text-xs font-semibold transition ${
+                          fontTargetTab === "mine"
+                            ? "bg-white dark:bg-[#161c24] text-slate-900 dark:text-white shadow-xs"
+                            : "text-slate-500 dark:text-slate-400"
+                        }`}
+                      >
+                        My Messages
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFontTargetTab("other")}
+                        className={`py-1.5 rounded-lg text-xs font-semibold transition ${
+                          fontTargetTab === "other"
+                            ? "bg-white dark:bg-[#161c24] text-slate-900 dark:text-white shadow-xs"
+                            : "text-slate-500 dark:text-slate-400"
+                        }`}
+                      >
+                        Other People
+                      </button>
+                    </div>
+
+                    {(() => {
+                      const isMine = fontTargetTab === "mine";
+                      const curId = isMine ? myFontId : otherFontId;
+                      const curCustom = isMine ? myCustomFont : otherCustomFont;
+                      const selectFont = (id) => {
+                        if (isMine) {
+                          setMyFontId(id);
+                          localStorage.setItem("cf_my_font", id);
+                        } else {
+                          setOtherFontId(id);
+                          localStorage.setItem("cf_other_font", id);
+                        }
+                      };
+                      return (
+                        <div className="grid grid-cols-2 gap-2">
+                          {CHAT_FONT_PRESETS.map((f) => (
+                            <button
+                              key={f.id}
+                              type="button"
+                              onClick={() => selectFont(f.id)}
+                              className={`px-3 py-2.5 rounded-xl border text-left transition flex items-center justify-between gap-2 ${
+                                curId === f.id
+                                  ? "border-cf-accent bg-cf-accent/10"
+                                  : "border-slate-200 dark:border-white/10 hover:bg-slate-50 dark:hover:bg-white/5"
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="text-sm font-semibold truncate" style={{ fontFamily: f.family }}>
+                                  Aa Bb
+                                </div>
+                                <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                  {f.label}
+                                </div>
+                              </div>
+                              {curId === f.id && <Check className="w-3.5 h-3.5 text-cf-accent shrink-0" />}
+                            </button>
+                          ))}
+                          {curCustom?.name && (
+                            <button
+                              type="button"
+                              onClick={() => selectFont("custom")}
+                              className={`col-span-2 px-3 py-2.5 rounded-xl border text-left transition flex items-center justify-between gap-2 ${
+                                curId === "custom"
+                                  ? "border-cf-accent bg-cf-accent/10"
+                                  : "border-slate-200 dark:border-white/10 hover:bg-slate-50 dark:hover:bg-white/5"
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="text-sm font-semibold truncate" style={{ fontFamily: curCustom.family }}>
+                                  Aa Bb — {curCustom.name}
+                                </div>
+                                <div className="text-[11px] text-cf-accent">Imported font</div>
+                              </div>
+                              {curId === "custom" && <Check className="w-3.5 h-3.5 text-cf-accent shrink-0" />}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  </div>
+
+                  <div className="rounded-2xl bg-white dark:bg-[#0d1116] border border-black/5 dark:border-white/5 p-4 space-y-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <span className="text-sm font-semibold block">App Icon &amp; Splash</span>
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Applies instantly on this device only
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handlePreviewOpeningAnimation}
+                        className="px-3 py-1.5 rounded-full bg-cf-accent/15 hover:bg-cf-accent/25 text-cf-accent text-[11px] font-semibold flex items-center gap-1 shrink-0 transition"
+                      >
+                        <Play className="w-3 h-3" />
+                        <span>Preview</span>
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-5 gap-2">
+                      {APP_ICON_OPTIONS.map((ic) => {
+                        const selected = activeAppIcon.id === ic.id;
+                        return (
+                          <button
+                            key={ic.id}
+                            type="button"
+                            onClick={() => handleSelectAppIcon(ic.id)}
+                            className={`relative flex flex-col items-center gap-1.5 p-2 rounded-2xl border transition active:scale-95 ${
+                              selected
+                                ? "border-cf-accent bg-cf-accent/10"
+                                : "border-slate-200 dark:border-white/10 hover:bg-slate-50 dark:hover:bg-white/5"
+                            }`}
+                          >
+                            <div className="relative">
+                              <img
+                                src={ic.src}
+                                alt={ic.label}
+                                className="w-11 h-11 rounded-2xl object-cover shadow-md"
+                              />
+                              {selected && (
+                                <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-cf-accent text-white flex items-center justify-center shadow">
+                                  <Check className="w-2.5 h-2.5" />
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-[10px] font-semibold truncate w-full text-center">
+                              {ic.label}
+                            </span>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 </div>
@@ -6243,6 +6735,66 @@ export default function App() {
                         </button>
                       </div>
                     )}
+                  </div>
+
+                  {/* Double-Tap to React Emoji Customization */}
+                  <div className="rounded-2xl bg-white dark:bg-[#0d1116] border border-black/5 dark:border-white/5 p-5 space-y-3.5">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-3">
+                        <span className="w-10 h-10 rounded-2xl bg-cf-accent/15 text-xl flex items-center justify-center shrink-0">
+                          {doubleTapEmoji}
+                        </span>
+                        <div>
+                          <div className="text-sm font-semibold">Double-Tap Reaction</div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Quick emoji when double-tapping a message
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-4 gap-2">
+                      {DOUBLE_TAP_EMOJI_PRESETS.map((em) => (
+                        <button
+                          key={em}
+                          type="button"
+                          onClick={() => {
+                            setDoubleTapEmoji(em);
+                            showToast(`Double-tap set to ${em}`);
+                          }}
+                          className={`py-2.5 rounded-xl text-xl flex items-center justify-center border transition active:scale-95 ${
+                            doubleTapEmoji === em
+                              ? "border-cf-accent bg-cf-accent/15"
+                              : "border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#141a22] hover:bg-slate-100 dark:hover:bg-white/10"
+                          }`}
+                        >
+                          {em}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <input
+                        value={doubleTapCustomInput}
+                        onChange={(e) => setDoubleTapCustomInput(e.target.value)}
+                        placeholder="Custom emoji (e.g. 💯)"
+                        maxLength={8}
+                        className="flex-1 bg-slate-100 dark:bg-[#141a22] rounded-xl px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-cf-accent"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const clean = doubleTapCustomInput.trim();
+                          if (!clean) return;
+                          setDoubleTapEmoji(clean);
+                          setDoubleTapCustomInput("");
+                          showToast(`Double-tap set to ${clean}`);
+                        }}
+                        className="px-4 py-2 rounded-xl bg-cf-accent hover:bg-cf-accentDark text-white text-xs font-semibold shrink-0 transition"
+                      >
+                        Set
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
@@ -6657,7 +7209,7 @@ export default function App() {
                           className="w-44 h-44 object-contain rounded-lg"
                         />
                         <img
-                          src="/logo.jpg"
+                          src={activeAppIcon.src}
                           alt="ChatFree"
                           className="w-9 h-9 rounded-xl object-cover border-2 border-white shadow-md absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2"
                         />
@@ -6792,70 +7344,236 @@ export default function App() {
         </div>
       )}
 
-      {/* IN-APP UPDATE AVAILABLE MODAL (shows every app open until updated) */}
-      {updateInfo && !updateDismissedThisLaunch && (
-        <div className="fixed inset-0 z-[90] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-sm bg-white dark:bg-[#0d1116] border border-black/5 dark:border-white/10 rounded-3xl p-6 text-center space-y-4 shadow-2xl">
-            <div className="mx-auto w-14 h-14 rounded-2xl bg-cf-accent/15 text-cf-accent flex items-center justify-center">
-              <Download className="w-7 h-7" />
+      {/* DELETE CONTACT CONFIRMATION MODAL (also deletes direct chat) */}
+      {contactDeleteTarget && (
+        <div
+          onClick={() => setContactDeleteTarget(null)}
+          className="fixed inset-0 z-[85] bg-black/70 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xs bg-white dark:bg-[#0d1116] border border-black/5 dark:border-white/10 rounded-3xl p-5 space-y-4 shadow-2xl text-center"
+          >
+            <div className="mx-auto w-12 h-12 rounded-2xl bg-rose-500/15 text-rose-500 flex items-center justify-center">
+              <Trash2 className="w-6 h-6" />
             </div>
             <div className="space-y-1">
-              <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                Update Available ({updateInfo.version})
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Delete {contactDeleteTarget.name}?
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                You are on {APP_VERSION}. Update to the latest version of ChatFree for new features and fixes.
+                This will remove them from your contacts and delete your direct chat with them.
               </p>
             </div>
-            {updateProgress !== null && (
-              <div className="space-y-1.5 text-left pt-1">
-                <div className="flex items-center justify-between text-[11px] font-semibold">
-                  <span className="text-slate-600 dark:text-slate-300 truncate">{updateStatusText}</span>
-                  <span className="text-cf-accent shrink-0 ml-2">{updateProgress}%</span>
-                </div>
-                <div className="w-full h-2 rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
-                  <div
-                    className="h-full bg-cf-accent rounded-full transition-all duration-200"
-                    style={{ width: `${updateProgress}%` }}
-                  />
-                </div>
-              </div>
-            )}
-
-            <div className="space-y-2 pt-1">
-              {updateProgress === 100 && updateReadyUrl ? (
-                <a
-                  href={updateReadyUrl}
-                  download={`ChatFree-${updateInfo.version}.apk`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="w-full py-3 rounded-2xl bg-cf-accent hover:bg-cf-accentDark text-white text-xs font-semibold flex items-center justify-center gap-2 transition"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>Install New Version ({updateInfo.version})</span>
-                </a>
-              ) : (
-                <button
-                  type="button"
-                  disabled={updateProgress !== null && updateProgress < 100}
-                  onClick={handleUpdateNow}
-                  className="w-full py-3 rounded-2xl bg-cf-accent hover:bg-cf-accentDark disabled:opacity-60 text-white text-xs font-semibold flex items-center justify-center gap-2 transition"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>
-                    {updateProgress !== null && updateProgress < 100
-                      ? `Updating… ${updateProgress}%`
-                      : "Update Now"}
-                  </span>
-                </button>
-              )}
+            <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => setUpdateDismissedThisLaunch(true)}
-                className="w-full py-2.5 rounded-2xl bg-slate-100 dark:bg-white/10 hover:opacity-80 text-xs font-semibold text-slate-600 dark:text-slate-300 transition"
+                onClick={() => setContactDeleteTarget(null)}
+                className="py-2.5 rounded-xl bg-slate-100 dark:bg-white/10 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:opacity-80 transition"
               >
-                Later
+                Cancel
               </button>
+              <button
+                type="button"
+                onClick={() => handleDeleteContact(contactDeleteTarget)}
+                className="py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* GLOBAL STARRED MESSAGES MODAL (easy one-tap Reply from Settings) */}
+      {showGlobalStarred && (
+        <div
+          onClick={() => setShowGlobalStarred(false)}
+          className="fixed inset-0 z-[85] bg-black/70 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md max-h-[82vh] bg-white dark:bg-[#0d1116] border border-black/5 dark:border-white/10 rounded-3xl shadow-2xl flex flex-col overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-slate-100 dark:border-white/5 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2.5">
+                <span className="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-500 flex items-center justify-center">
+                  <Star className="w-4 h-4 fill-amber-500" />
+                </span>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">Starred Messages</h3>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {allStarredMessages.length} saved
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowGlobalStarred(false)}
+                className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-white/10 transition"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto thin-scroll p-4 space-y-2.5">
+              {allStarredMessages.length === 0 ? (
+                <div className="py-12 text-center space-y-2">
+                  <Star className="w-8 h-8 mx-auto text-slate-300 dark:text-slate-600" />
+                  <div className="text-xs text-slate-400">
+                    Long-press any message in a chat to star it.
+                  </div>
+                </div>
+              ) : (
+                allStarredMessages.map((sm) => (
+                  <div
+                    key={sm._id}
+                    className="p-3.5 rounded-2xl bg-slate-50 dark:bg-[#141a22] border border-black/5 dark:border-white/5 space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-semibold text-cf-accent truncate">
+                        {sm.chatTitle || sm.senderName || "Chat"}
+                      </span>
+                      <span className="text-slate-400 shrink-0">{formatTime(sm.createdAt)}</span>
+                    </div>
+                    <div className="text-xs text-slate-800 dark:text-slate-100 whitespace-pre-wrap break-words line-clamp-3">
+                      {sm.text || "Media message"}
+                    </div>
+                    <div className="flex items-center justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleFavoriteMsg(sm)}
+                        className="px-3 py-1.5 rounded-xl bg-slate-200/70 dark:bg-white/10 hover:opacity-80 text-[11px] font-semibold text-slate-600 dark:text-slate-300 transition"
+                      >
+                        Unstar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(sm.text || "");
+                          showToast("Copied");
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-slate-200/70 dark:bg-white/10 hover:opacity-80 text-[11px] font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-1 transition"
+                      >
+                        <Copy className="w-3 h-3" />
+                        <span>Copy</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleUseStarredMessage(sm)}
+                        className="px-3.5 py-1.5 rounded-xl bg-cf-accent hover:bg-cf-accentDark text-white text-[11px] font-semibold flex items-center gap-1.5 transition"
+                      >
+                        <SendHorizontal className="w-3.5 h-3.5" />
+                        <span>Use</span>
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* IN-APP UPDATE AVAILABLE MODAL — REDESIGNED SPOTLIGHT SHEET */}
+      {updateInfo && !updateDismissedThisLaunch && (
+        <div className="fixed inset-0 z-[90] bg-black/80 backdrop-blur-md flex items-end sm:items-center justify-center p-3 sm:p-4">
+          <div className="w-full max-w-sm rounded-[28px] overflow-hidden bg-[#0b0f14] text-white border border-white/10 shadow-[0_24px_80px_rgba(0,0,0,0.85)]">
+            {/* Emerald Mesh Spotlight Header */}
+            <div className="relative px-6 pt-6 pb-5 bg-gradient-to-br from-[#062b23] via-[#093d31] to-[#00a884] overflow-hidden">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <div className="relative">
+                    <img
+                      src={activeAppIcon.src}
+                      alt="ChatFree"
+                      className="w-12 h-12 rounded-2xl object-cover ring-2 ring-white/25 shadow-lg"
+                    />
+                    <span className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-emerald-400 ring-2 ring-[#062b23] flex items-center justify-center">
+                      <Sparkles className="w-2.5 h-2.5 text-[#062b23]" />
+                    </span>
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-emerald-200/90">
+                      New Release
+                    </div>
+                    <h3 className="text-lg font-extrabold tracking-tight leading-tight">
+                      ChatFree {updateInfo.version}
+                    </h3>
+                  </div>
+                </div>
+              </div>
+
+              {/* Version Transition Pill */}
+              <div className="mt-4 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-black/30 backdrop-blur-xs border border-white/15 text-[11px] font-mono">
+                <span className="text-white/65">{APP_VERSION}</span>
+                <span className="text-emerald-300">→</span>
+                <span className="text-emerald-300 font-bold">{updateInfo.version}</span>
+              </div>
+            </div>
+
+            {/* Body */}
+            <div className="p-5 space-y-4">
+              <div className="grid grid-cols-2 gap-2 text-left">
+                <div className="p-3 rounded-2xl bg-white/[0.04] border border-white/[0.07]">
+                  <div className="text-[11px] font-bold text-emerald-400">New Features</div>
+                  <div className="text-[11px] text-slate-400 mt-0.5">Latest UI &amp; chat upgrades</div>
+                </div>
+                <div className="p-3 rounded-2xl bg-white/[0.04] border border-white/[0.07]">
+                  <div className="text-[11px] font-bold text-sky-400">Faster &amp; Safer</div>
+                  <div className="text-[11px] text-slate-400 mt-0.5">Speed &amp; stability fixes</div>
+                </div>
+              </div>
+
+              {updateProgress !== null && (
+                <div className="p-3.5 rounded-2xl bg-white/[0.04] border border-white/10 space-y-2">
+                  <div className="flex items-center justify-between text-[11px] font-semibold">
+                    <span className="text-slate-200 truncate">{updateStatusText}</span>
+                    <span className="text-emerald-400 font-mono shrink-0 ml-2">{updateProgress}%</span>
+                  </div>
+                  <div className="w-full h-2 rounded-full bg-white/10 overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-emerald-400 to-teal-300 rounded-full transition-all duration-200"
+                      style={{ width: `${updateProgress}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-2 pt-0.5">
+                {updateProgress === 100 && updateReadyUrl ? (
+                  <a
+                    href={updateReadyUrl}
+                    download={`ChatFree-${updateInfo.version}.apk`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-400 hover:brightness-110 text-[#041b15] text-xs font-extrabold flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/25 transition"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>Install {updateInfo.version}</span>
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={updateProgress !== null && updateProgress < 100}
+                    onClick={handleUpdateNow}
+                    className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-400 hover:brightness-110 disabled:opacity-60 text-[#041b15] text-xs font-extrabold flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/25 transition"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>
+                      {updateProgress !== null && updateProgress < 100
+                        ? `Updating… ${updateProgress}%`
+                        : `Update to ${updateInfo.version}`}
+                    </span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setUpdateDismissedThisLaunch(true)}
+                  className="w-full py-2 rounded-xl text-[11px] font-medium text-slate-400 hover:text-white transition"
+                >
+                  Not now
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -7481,111 +8199,188 @@ export default function App() {
         </div>
       )}
 
-      {/* CREATE GROUP MODAL */}
-      {showCreateGroup && (
-        <div
-          onClick={() => setShowCreateGroup(false)}
-          className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4"
-        >
+      {/* CREATE GROUP MODAL — REDESIGNED */}
+      {showCreateGroup && (() => {
+        const pool = allGroupUsers.length ? allGroupUsers : contacts;
+        const q = groupUserSearch.trim().toLowerCase();
+        const filteredPool = pool.filter((u) => {
+          if (!q) return true;
+          return (
+            u.name?.toLowerCase().includes(q) ||
+            u.email?.toLowerCase().includes(q) ||
+            u.phone?.toLowerCase().includes(q)
+          );
+        });
+        const selectedUsers = pool.filter((u) => groupSelectedIds.includes(u.id));
+        const toggleMember = (id) =>
+          setGroupSelectedIds((prev) =>
+            prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+          );
+        const initials = (groupNameInput || "")
+          .trim()
+          .split(/\s+/)
+          .map((w) => w[0])
+          .join("")
+          .slice(0, 2)
+          .toUpperCase();
+
+        return (
           <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm bg-white dark:bg-cf-panelDark border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl overflow-hidden"
+            onClick={() => setShowCreateGroup(false)}
+            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-2 sm:p-4"
           >
-            <div className="px-4 py-3 bg-cf-headerLight dark:bg-cf-headerDark flex items-center justify-between">
-              <h3 className="text-sm font-semibold">Create Group</h3>
-              <button
-                type="button"
-                onClick={() => setShowCreateGroup(false)}
-                className="p-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <form onSubmit={handleCreateGroup} className="p-4 space-y-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
-                  Group name
-                </label>
-                <input
-                  required
-                  value={groupNameInput}
-                  onChange={(e) => setGroupNameInput(e.target.value)}
-                  placeholder="e.g. Friends, Project Team"
-                  className="w-full bg-slate-100 dark:bg-cf-headerDark rounded-xl px-3.5 py-2 text-base sm:text-sm outline-none focus:ring-2 focus:ring-cf-accent"
-                />
-              </div>
-              <div>
-                <div className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">
-                  Invite members ({groupSelectedIds.length} selected)
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md max-h-[88vh] bg-white dark:bg-[#0b0f14] border border-black/5 dark:border-white/10 rounded-3xl shadow-2xl overflow-hidden flex flex-col"
+            >
+              {/* Top Bar */}
+              <div className="px-5 py-4 border-b border-slate-100 dark:border-white/5 flex items-center justify-between shrink-0">
+                <div className="flex items-center gap-2.5">
+                  <span className="w-8 h-8 rounded-xl bg-cf-accent/15 text-cf-accent flex items-center justify-center">
+                    <Users className="w-4 h-4" />
+                  </span>
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white leading-tight">
+                      New Group
+                    </h3>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {groupSelectedIds.length} {groupSelectedIds.length === 1 ? "member" : "members"} selected
+                    </div>
+                  </div>
                 </div>
-                <input
-                  value={groupUserSearch}
-                  onChange={(e) => setGroupUserSearch(e.target.value)}
-                  placeholder="Search users..."
-                  className="w-full mb-2 bg-slate-100 dark:bg-cf-headerDark rounded-xl px-3 py-1.5 text-xs outline-none focus:ring-2 focus:ring-cf-accent"
-                />
-                <div className="max-h-52 overflow-y-auto thin-scroll divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl">
-                  {(allGroupUsers.length ? allGroupUsers : contacts).filter((u) => {
-                    const q = groupUserSearch.trim().toLowerCase();
-                    if (!q) return true;
-                    return (
-                      u.name?.toLowerCase().includes(q) ||
-                      u.email?.toLowerCase().includes(q) ||
-                      u.phone?.toLowerCase().includes(q)
-                    );
-                  }).length === 0 ? (
-                    <div className="p-3 text-xs text-slate-400 text-center">
-                      No users found.
+                <button
+                  type="button"
+                  onClick={() => setShowCreateGroup(false)}
+                  className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-white/10 transition"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleCreateGroup} className="flex-1 min-h-0 flex flex-col">
+                <div className="p-5 pb-3 space-y-3.5 shrink-0">
+                  {/* Live Group Avatar + Name */}
+                  <div className="flex items-center gap-3.5">
+                    <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-cf-accent to-teal-500 text-white font-bold text-lg flex items-center justify-center shadow-md shrink-0">
+                      {initials || <Users className="w-6 h-6" />}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <input
+                        required
+                        value={groupNameInput}
+                        onChange={(e) => setGroupNameInput(e.target.value)}
+                        placeholder="Group name (e.g. Friends, Team)"
+                        className="w-full bg-slate-100 dark:bg-[#141a22] rounded-2xl px-4 py-3 text-base sm:text-sm font-medium outline-none focus:ring-2 focus:ring-cf-accent"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Selected Members Chip Strip */}
+                  {selectedUsers.length > 0 && (
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-1 thin-scroll">
+                      {selectedUsers.map((u) => (
+                        <button
+                          key={u.id}
+                          type="button"
+                          onClick={() => toggleMember(u.id)}
+                          className="inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full bg-cf-accent/15 text-cf-accent text-xs font-semibold shrink-0 hover:bg-cf-accent/25 transition"
+                        >
+                          <Avatar src={u.avatarUrl} name={u.name} color={u.avatarColor} sizeClass="w-5 h-5 text-[9px]" />
+                          <span className="max-w-[90px] truncate">{u.name}</span>
+                          <X className="w-3 h-3 opacity-75" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Search Pill */}
+                  <div className="relative">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      value={groupUserSearch}
+                      onChange={(e) => setGroupUserSearch(e.target.value)}
+                      placeholder="Search people to add..."
+                      className="w-full bg-slate-100 dark:bg-[#141a22] rounded-2xl pl-9 pr-9 py-2.5 text-xs outline-none focus:ring-2 focus:ring-cf-accent"
+                    />
+                    {groupUserSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setGroupUserSearch("")}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10 text-slate-400"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Member Picker List */}
+                <div className="flex-1 min-h-0 overflow-y-auto thin-scroll px-5 pb-3 space-y-1.5">
+                  {filteredPool.length === 0 ? (
+                    <div className="py-8 text-xs text-slate-400 text-center">
+                      No matching people found.
                     </div>
                   ) : (
-                    (allGroupUsers.length ? allGroupUsers : contacts)
-                      .filter((u) => {
-                        const q = groupUserSearch.trim().toLowerCase();
-                        if (!q) return true;
-                        return (
-                          u.name?.toLowerCase().includes(q) ||
-                          u.email?.toLowerCase().includes(q) ||
-                          u.phone?.toLowerCase().includes(q)
-                        );
-                      })
-                      .map((c) => {
+                    filteredPool.map((c) => {
                       const checked = groupSelectedIds.includes(c.id);
                       return (
-                        <label
+                        <button
                           key={c.id}
-                          className="px-3 py-2 flex items-center justify-between gap-2 cursor-pointer hover:bg-slate-50 dark:hover:bg-cf-hoverDark"
+                          type="button"
+                          onClick={() => toggleMember(c.id)}
+                          className={`w-full px-3 py-2.5 rounded-2xl flex items-center justify-between gap-3 text-left border transition ${
+                            checked
+                              ? "bg-cf-accent/10 border-cf-accent/40"
+                              : "bg-slate-50/70 dark:bg-[#11161d] border-transparent hover:bg-slate-100 dark:hover:bg-[#161d26]"
+                          }`}
                         >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <Avatar src={c.avatarUrl} name={c.name} color={c.avatarColor} sizeClass="w-7 h-7 text-xs" />
-                            <span className="text-xs font-medium truncate">{c.name}</span>
+                          <div className="flex items-center gap-3 min-w-0">
+                            <Avatar src={c.avatarUrl} name={c.name} color={c.avatarColor} sizeClass="w-9 h-9 text-xs" />
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                                {c.name}
+                              </div>
+                              {(c.phone || c.email) && (
+                                <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                  {c.phone || c.email}
+                                </div>
+                              )}
+                            </div>
                           </div>
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() =>
-                              setGroupSelectedIds((prev) =>
-                                prev.includes(c.id) ? prev.filter((id) => id !== c.id) : [...prev, c.id]
-                              )
-                            }
-                            className="w-4 h-4 accent-cf-accent"
-                          />
-                        </label>
+                          <span
+                            className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 border transition ${
+                              checked
+                                ? "bg-cf-accent border-cf-accent text-white"
+                                : "border-slate-300 dark:border-white/20"
+                            }`}
+                          >
+                            {checked && <Check className="w-3 h-3" />}
+                          </span>
+                        </button>
                       );
                     })
                   )}
                 </div>
-              </div>
-              <button
-                type="submit"
-                disabled={groupCreating}
-                className="w-full py-2.5 rounded-xl bg-cf-accent hover:bg-cf-accentDark text-white text-xs font-semibold transition disabled:opacity-60"
-              >
-                {groupCreating ? "Creating..." : "Create Group & Send Invites"}
-              </button>
-            </form>
+
+                {/* Sticky Footer */}
+                <div className="p-4 border-t border-slate-100 dark:border-white/5 shrink-0">
+                  <button
+                    type="submit"
+                    disabled={groupCreating}
+                    className="w-full py-3 rounded-2xl bg-cf-accent hover:bg-cf-accentDark text-white text-xs font-bold shadow-lg shadow-cf-accent/20 transition disabled:opacity-60"
+                  >
+                    {groupCreating
+                      ? "Creating group…"
+                      : groupSelectedIds.length > 0
+                      ? `Create Group (${groupSelectedIds.length})`
+                      : "Create Group"}
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* ADD / IMPORT CUSTOM EMOJI MODAL */}
       {showAddEmojiModal && (
