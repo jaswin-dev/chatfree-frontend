@@ -1182,18 +1182,56 @@ export default function App() {
       }
       apple.href = iconHref;
     } catch {}
-    try {
-      window.chatfreeDesktop?.setAppIcon?.(activeAppIcon.id);
-    } catch {}
+    // Sync Electron Desktop Dock/Taskbar icon with rounded PNG dataUrl (works even in packaged app)
+    syncDesktopAppIcon(activeAppIcon);
   }, [activeAppIcon]);
+
+  function syncDesktopAppIcon(iconObj) {
+    if (!window.chatfreeDesktop?.setAppIcon || !iconObj) return;
+    if (iconObj.id === "default") {
+      try { window.chatfreeDesktop.setAppIcon("default", null); } catch {}
+      return;
+    }
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      try {
+        const size = 512;
+        const r = Math.round(size * 0.22);
+        const canvas = document.createElement("canvas");
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext("2d");
+        ctx.beginPath();
+        ctx.moveTo(r, 0);
+        ctx.lineTo(size - r, 0);
+        ctx.quadraticCurveTo(size, 0, size, r);
+        ctx.lineTo(size, size - r);
+        ctx.quadraticCurveTo(size, size, size - r, size);
+        ctx.lineTo(r, size);
+        ctx.quadraticCurveTo(0, size, 0, size - r);
+        ctx.lineTo(0, r);
+        ctx.quadraticCurveTo(0, 0, r, 0);
+        ctx.closePath();
+        ctx.clip();
+        ctx.drawImage(img, 0, 0, size, size);
+        const dataUrl = canvas.toDataURL("image/png");
+        window.chatfreeDesktop.setAppIcon(iconObj.id, dataUrl);
+      } catch {
+        try { window.chatfreeDesktop.setAppIcon(iconObj.id, null); } catch {}
+      }
+    };
+    img.onerror = () => {
+      try { window.chatfreeDesktop.setAppIcon(iconObj.id, null); } catch {}
+    };
+    img.src = iconObj.src;
+  }
 
   async function handleSelectAppIcon(id) {
     setAppIconId(id);
     const picked = APP_ICON_OPTIONS.find((ic) => ic.id === id) || APP_ICON_OPTIONS[0];
     // 1. Electron Desktop (macOS Dock + Windows/Linux Taskbar) — instant & per-device
-    try {
-      window.chatfreeDesktop?.setAppIcon?.(picked.id);
-    } catch {}
+    syncDesktopAppIcon(picked);
     // 2. Capacitor Mobile (Android & iOS Home Screen Launcher Icon) — per-device
     try {
       const capIcon = window.Capacitor?.Plugins?.AppIcon;

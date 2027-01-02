@@ -59,24 +59,37 @@ jobs:
           VITE_KLIPY_API_KEY: ${{ secrets.VITE_KLIPY_API_KEY }}
         run: |
           npm install --legacy-peer-deps
+          npm install @capacitor-community/app-icon@^6.0.0 --no-save --legacy-peer-deps
           npm run build
 
-      - name: Prepare Android platform, Firebase config, permissions & full-bleed logo
+      - name: Prepare Android platform, Firebase config, permissions & alternate app icons
         working-directory: ${{ steps.dir.outputs.path }}
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           [ -d "android" ] || npx cap add android
-          mkdir -p resources
+          mkdir -p resources android/app/src/main/res/drawable
+          if ! command -v convert >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick
+          fi
+
           if [ -f "public/logo.jpg" ]; then
-            if ! command -v convert >/dev/null 2>&1; then
-              sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick
-            fi
             convert public/logo.jpg -resize 1024x1024! PNG32:resources/icon.png
             cp resources/icon.png resources/icon-only.png
             cp resources/icon.png resources/icon-foreground.png
             cp resources/icon.png resources/icon-background.png
+            convert public/logo.jpg -resize 512x512! PNG32:android/app/src/main/res/drawable/logo_default.png
           fi
+
+          # Generate Android drawable PNGs for alternate launcher icons
+          for NAME in sunset violet neon royal; do
+            SRC="public/logo-${NAME}.jpg"
+            [ -f "$SRC" ] || SRC="public/logo.jpg"
+            if [ -f "$SRC" ]; then
+              convert "$SRC" -resize 512x512! "PNG32:android/app/src/main/res/drawable/logo_${NAME}.png"
+            fi
+          done
+
           npx --yes @capacitor/assets generate \
             --android \
             --iconBackgroundColor '#10b981' \
@@ -104,6 +117,78 @@ jobs:
               sed -i "s|<application|<uses-permission android:name=\"$PERM\" />\n    <application|" "$MANIFEST"
             fi
           done
+
+          # Register <activity-alias> entries for runtime Android home-screen icon switching
+          python3 - << 'EOF'
+          p = "android/app/src/main/AndroidManifest.xml"
+          s = open(p).read()
+          if 'android:name=".sunset"' not in s:
+              s = s.replace('<category android:name="android.intent.category.LAUNCHER" />', '')
+              aliases = """
+                  <activity-alias
+                      android:name=".default"
+                      android:enabled="true"
+                      android:exported="true"
+                      android:icon="@drawable/logo_default"
+                      android:roundIcon="@drawable/logo_default"
+                      android:targetActivity=".MainActivity">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity-alias>
+                  <activity-alias
+                      android:name=".sunset"
+                      android:enabled="false"
+                      android:exported="true"
+                      android:icon="@drawable/logo_sunset"
+                      android:roundIcon="@drawable/logo_sunset"
+                      android:targetActivity=".MainActivity">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity-alias>
+                  <activity-alias
+                      android:name=".violet"
+                      android:enabled="false"
+                      android:exported="true"
+                      android:icon="@drawable/logo_violet"
+                      android:roundIcon="@drawable/logo_violet"
+                      android:targetActivity=".MainActivity">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity-alias>
+                  <activity-alias
+                      android:name=".neon"
+                      android:enabled="false"
+                      android:exported="true"
+                      android:icon="@drawable/logo_neon"
+                      android:roundIcon="@drawable/logo_neon"
+                      android:targetActivity=".MainActivity">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity-alias>
+                  <activity-alias
+                      android:name=".royal"
+                      android:enabled="false"
+                      android:exported="true"
+                      android:icon="@drawable/logo_royal"
+                      android:roundIcon="@drawable/logo_royal"
+                      android:targetActivity=".MainActivity">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity-alias>
+              </application>"""
+              s = s.replace("</application>", aliases, 1)
+              open(p, "w").write(s)
+          EOF
 
           npx cap sync android
 
@@ -191,13 +276,14 @@ jobs:
           VITE_KLIPY_API_KEY: ${{ secrets.VITE_KLIPY_API_KEY }}
         run: |
           npm install --legacy-peer-deps
+          npm install @capacitor-community/app-icon@^6.0.0 --no-save --legacy-peer-deps
           npm run build
 
-      - name: Prepare iOS platform & apply full-bleed ChatFree logo
+      - name: Prepare iOS platform & alternate ChatFree app icons
         working-directory: ${{ steps.dir.outputs.path }}
         run: |
           [ -d "ios" ] || npx cap add ios
-          mkdir -p resources
+          mkdir -p resources ios-alt-icons
           if [ -f "public/logo.jpg" ]; then
             sips -s format png -z 1024 1024 public/logo.jpg --out resources/icon.png
             cp resources/icon.png resources/icon-only.png
@@ -210,6 +296,34 @@ jobs:
             --iconBackgroundColorDark '#10b981' \
             --splashBackgroundColor '#0b141a' \
             --splashBackgroundColorDark '#0b141a'
+
+          # Prepare @2x and @3x alternate icon PNGs and register CFBundleAlternateIcons in Info.plist
+          for NAME in sunset violet neon royal; do
+            SRC="public/logo-${NAME}.jpg"
+            [ -f "$SRC" ] || SRC="public/logo.jpg"
+            if [ -f "$SRC" ]; then
+              sips -s format png -z 120 120 "$SRC" --out "ios-alt-icons/${NAME}@2x.png"
+              sips -s format png -z 180 180 "$SRC" --out "ios-alt-icons/${NAME}@3x.png"
+            fi
+          done
+
+          python3 - << 'EOF'
+          import plistlib
+          p = "ios/App/App/Info.plist"
+          with open(p, "rb") as f:
+              pl = plistlib.load(f)
+          alt = {}
+          for name in ["sunset", "violet", "neon", "royal"]:
+              alt[name] = {
+                  "CFBundleIconFiles": [name],
+                  "UIPrerenderedIcon": False,
+              }
+          pl.setdefault("CFBundleIcons", {})["CFBundleAlternateIcons"] = alt
+          pl.setdefault("CFBundleIcons~ipad", {})["CFBundleAlternateIcons"] = alt
+          with open(p, "wb") as f:
+              plistlib.dump(pl, f)
+          EOF
+
           npx cap sync ios
 
       - name: Build Unsigned iOS IPA
@@ -235,6 +349,9 @@ jobs:
             build
           mkdir -p Payload "$GITHUB_WORKSPACE/release-output"
           cp -R build/Build/Products/Release-iphoneos/App.app Payload/
+          if [ -d "../../ios-alt-icons" ]; then
+            cp ../../ios-alt-icons/*.png Payload/App.app/
+          fi
           zip -qr "$GITHUB_WORKSPACE/release-output/ChatFree-iOS.ipa" Payload
 
       - name: Upload IPA Artifact
