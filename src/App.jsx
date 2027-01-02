@@ -1606,17 +1606,57 @@ export default function App() {
     callSwipeStartRef.current = { id: null, x: 0, y: 0, moved: false };
   }
 
+  const privateToggleSeqRef = useRef({});
+
   async function handleTogglePrivateChat() {
     if (!activeChat) return;
-    const nextPrivate = !activeChat.isPrivate;
-    const { conversation } = await apiRequest(`/api/chats/${activeChat._id}/private`, {
-      method: "PATCH",
-      token,
-      body: { isPrivate: nextPrivate },
+    const chatId = activeChat._id;
+    const prevPrivate = !!activeChat.isPrivate;
+    const nextPrivate = !prevPrivate;
+    const seq = (privateToggleSeqRef.current[chatId] || 0) + 1;
+    privateToggleSeqRef.current[chatId] = seq;
+
+    // Instant optimistic update (0ms lag)
+    const optimisticChat = { ...activeChat, isPrivate: nextPrivate };
+    setActiveChat((curr) => (curr && curr._id === chatId ? { ...curr, isPrivate: nextPrivate } : curr));
+    setChats((prev) => {
+      const updated = prev.map((c) => (c._id === chatId ? { ...c, isPrivate: nextPrivate } : c));
+      try {
+        localStorage.setItem("cf_chats_cache_v1", JSON.stringify(updated));
+      } catch {}
+      return updated;
     });
-    setActiveChat(conversation);
-    setChats((prev) => prev.map((c) => (c._id === conversation._id ? conversation : c)));
     showToast(nextPrivate ? "Moved to Private chats" : "Moved to regular Chats");
+
+    try {
+      const { conversation } = await apiRequest(`/api/chats/${chatId}/private`, {
+        method: "PATCH",
+        token,
+        body: { isPrivate: nextPrivate },
+      });
+      // Ignore stale response if user tapped again while request was in flight
+      if (privateToggleSeqRef.current[chatId] !== seq) return;
+      setActiveChat((curr) => (curr && curr._id === chatId ? conversation : curr));
+      setChats((prev) => {
+        const updated = prev.map((c) => (c._id === conversation._id ? conversation : c));
+        try {
+          localStorage.setItem("cf_chats_cache_v1", JSON.stringify(updated));
+        } catch {}
+        return updated;
+      });
+    } catch (err) {
+      if (privateToggleSeqRef.current[chatId] !== seq) return;
+      // Roll back smoothly on network error
+      setActiveChat((curr) => (curr && curr._id === chatId ? { ...curr, isPrivate: prevPrivate } : curr));
+      setChats((prev) => {
+        const reverted = prev.map((c) => (c._id === chatId ? { ...c, isPrivate: prevPrivate } : c));
+        try {
+          localStorage.setItem("cf_chats_cache_v1", JSON.stringify(reverted));
+        } catch {}
+        return reverted;
+      });
+      showToast(err?.message || "Failed to update Private status");
+    }
   }
 
   function autoResizeComposer(el) {
@@ -3143,8 +3183,10 @@ export default function App() {
                 </button>
                 <button
                   onClick={handleTogglePrivateChat}
-                  className={`p-2 rounded-full hover:bg-black/5 dark:hover:bg-white/10 transition ${
-                    activeChat.isPrivate ? "text-cf-accent" : "text-slate-600 dark:text-slate-300"
+                  className={`p-2 rounded-full transition-all duration-150 active:scale-90 ${
+                    activeChat.isPrivate
+                      ? "text-cf-accent bg-cf-accent/15 hover:bg-cf-accent/20"
+                      : "text-slate-600 dark:text-slate-300 hover:bg-black/5 dark:hover:bg-white/10"
                   }`}
                   title={activeChat.isPrivate ? "Private Chat ON (click to remove)" : "Move to Private Chat"}
                 >
