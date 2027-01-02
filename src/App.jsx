@@ -1182,11 +1182,39 @@ export default function App() {
       }
       apple.href = iconHref;
     } catch {}
+    try {
+      window.chatfreeDesktop?.setAppIcon?.(activeAppIcon.id);
+    } catch {}
   }, [activeAppIcon]);
 
-  function handleSelectAppIcon(id) {
+  async function handleSelectAppIcon(id) {
     setAppIconId(id);
     const picked = APP_ICON_OPTIONS.find((ic) => ic.id === id) || APP_ICON_OPTIONS[0];
+    // 1. Electron Desktop (macOS Dock + Windows/Linux Taskbar) — instant & per-device
+    try {
+      window.chatfreeDesktop?.setAppIcon?.(picked.id);
+    } catch {}
+    // 2. Capacitor Mobile (Android & iOS Home Screen Launcher Icon) — per-device
+    try {
+      const capIcon = window.Capacitor?.Plugins?.AppIcon;
+      if (capIcon) {
+        const allAltIds = APP_ICON_OPTIONS.filter((x) => x.id !== "default").map((x) => x.id);
+        if (picked.id === "default") {
+          if (typeof capIcon.reset === "function") {
+            await capIcon.reset({ suppressNotification: true, disable: allAltIds });
+          } else if (typeof capIcon.change === "function") {
+            await capIcon.change({ name: "default", suppressNotification: true, disable: allAltIds });
+          }
+        } else if (typeof capIcon.change === "function") {
+          const disableList = ["default", ...allAltIds.filter((x) => x !== picked.id)];
+          await capIcon.change({
+            name: picked.id,
+            suppressNotification: true,
+            disable: disableList,
+          });
+        }
+      }
+    } catch {}
     showToast(`App icon changed to ${picked.label}`);
   }
 
@@ -1713,7 +1741,7 @@ export default function App() {
       // Fallback for GitHub redirect CORS: hand off cleanly to system downloader
       setUpdateProgress(100);
       setUpdateReadyUrl(url);
-      setUpdateStatusText("Downloading in your device bar — tap it to install");
+      setUpdateStatusText("Ready to install");
       const a = document.createElement("a");
       a.href = url;
       a.target = "_blank";
@@ -7474,32 +7502,25 @@ export default function App() {
         </div>
       )}
 
-      {/* IN-APP UPDATE AVAILABLE MODAL — REDESIGNED SPOTLIGHT SHEET */}
+      {/* IN-APP UPDATE AVAILABLE MODAL — CLEAN SPOTLIGHT UI (MOBILE & WEB) */}
       {updateInfo && !updateDismissedThisLaunch && (
-        <div className="fixed inset-0 z-[90] bg-black/80 backdrop-blur-md flex items-end sm:items-center justify-center p-3 sm:p-4">
+        <div className="fixed inset-0 z-[90] bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
           <div className="w-full max-w-sm rounded-[28px] overflow-hidden bg-[#0b0f14] text-white border border-white/10 shadow-[0_24px_80px_rgba(0,0,0,0.85)]">
             {/* Emerald Mesh Spotlight Header */}
             <div className="relative px-6 pt-6 pb-5 bg-gradient-to-br from-[#062b23] via-[#093d31] to-[#00a884] overflow-hidden">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="relative">
-                    <img
-                      src={activeAppIcon.src}
-                      alt="ChatFree"
-                      className="w-12 h-12 rounded-2xl object-cover ring-2 ring-white/25 shadow-lg"
-                    />
-                    <span className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-emerald-400 ring-2 ring-[#062b23] flex items-center justify-center">
-                      <Sparkles className="w-2.5 h-2.5 text-[#062b23]" />
-                    </span>
+              <div className="flex items-center gap-3.5">
+                <img
+                  src={activeAppIcon.src}
+                  alt="ChatFree"
+                  className="w-12 h-12 rounded-2xl object-cover ring-2 ring-white/25 shadow-lg shrink-0"
+                />
+                <div className="min-w-0">
+                  <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-emerald-200/90">
+                    New Release
                   </div>
-                  <div>
-                    <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-emerald-200/90">
-                      New Release
-                    </div>
-                    <h3 className="text-lg font-extrabold tracking-tight leading-tight">
-                      ChatFree {updateInfo.version}
-                    </h3>
-                  </div>
+                  <h3 className="text-lg font-extrabold tracking-tight leading-tight truncate">
+                    ChatFree {updateInfo.version}
+                  </h3>
                 </div>
               </div>
 
@@ -7511,19 +7532,8 @@ export default function App() {
               </div>
             </div>
 
-            {/* Body */}
+            {/* Clean Body */}
             <div className="p-5 space-y-4">
-              <div className="grid grid-cols-2 gap-2 text-left">
-                <div className="p-3 rounded-2xl bg-white/[0.04] border border-white/[0.07]">
-                  <div className="text-[11px] font-bold text-emerald-400">New Features</div>
-                  <div className="text-[11px] text-slate-400 mt-0.5">Latest UI &amp; chat upgrades</div>
-                </div>
-                <div className="p-3 rounded-2xl bg-white/[0.04] border border-white/[0.07]">
-                  <div className="text-[11px] font-bold text-sky-400">Faster &amp; Safer</div>
-                  <div className="text-[11px] text-slate-400 mt-0.5">Speed &amp; stability fixes</div>
-                </div>
-              </div>
-
               {updateProgress !== null && (
                 <div className="p-3.5 rounded-2xl bg-white/[0.04] border border-white/10 space-y-2">
                   <div className="flex items-center justify-between text-[11px] font-semibold">
@@ -7539,7 +7549,7 @@ export default function App() {
                 </div>
               )}
 
-              <div className="space-y-2 pt-0.5">
+              <div className="space-y-2">
                 {updateProgress === 100 && updateReadyUrl ? (
                   <a
                     href={updateReadyUrl}
