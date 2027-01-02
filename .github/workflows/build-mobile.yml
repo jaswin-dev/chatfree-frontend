@@ -1,1 +1,220 @@
+name: Build & Release ChatFree (APK + IPA)
 
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release tag (leave blank for auto v1.0.<run_number>)'
+        required: false
+        default: ''
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Detect frontend directory
+        id: dir
+        run: |
+          if [ -f "package.json" ]; then
+            echo "path=." >> "$GITHUB_OUTPUT"
+          elif [ -f "client/package.json" ]; then
+            echo "path=client" >> "$GITHUB_OUTPUT"
+          else
+            echo "package.json not found" && exit 1
+          fi
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Install dependencies & build web app
+        working-directory: ${{ steps.dir.outputs.path }}
+        env:
+          VITE_API_URL: ${{ secrets.VITE_API_URL }}
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+          VITE_ENABLE_E2EE: ${{ secrets.VITE_ENABLE_E2EE || 'true' }}
+          VITE_SHOW_ENCRYPTION_UI: ${{ secrets.VITE_SHOW_ENCRYPTION_UI || 'true' }}
+          VITE_CLOUDINARY_CLOUD_NAME: ${{ secrets.VITE_CLOUDINARY_CLOUD_NAME }}
+          VITE_CLOUDINARY_UPLOAD_PRESET: ${{ secrets.VITE_CLOUDINARY_UPLOAD_PRESET }}
+          VITE_KLIPY_API_KEY: ${{ secrets.VITE_KLIPY_API_KEY }}
+        run: |
+          npm install --legacy-peer-deps
+          npm run build
+
+      - name: Prepare Android platform & apply ChatFree logo/splash
+        working-directory: ${{ steps.dir.outputs.path }}
+        run: |
+          [ -d "android" ] || npx cap add android
+          mkdir -p resources
+          if [ ! -f "resources/icon.png" ] && [ -f "public/icon-512.png" ]; then
+            cp public/icon-512.png resources/icon.png
+            cp public/icon-512.png resources/icon-only.png
+          fi
+          if [ -f "resources/icon.png" ]; then
+            npx --yes @capacitor/assets generate \
+              --android \
+              --iconBackgroundColor '#ffffff' \
+              --iconBackgroundColorDark '#0b141a' \
+              --splashBackgroundColor '#ffffff' \
+              --splashBackgroundColorDark '#0b141a'
+          fi
+          npx cap sync android
+
+      - name: Build Android APK
+        working-directory: ${{ steps.dir.outputs.path }}/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          mkdir -p "$GITHUB_WORKSPACE/release-output"
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/release-output/ChatFree-Android.apk"
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChatFree-Android-APK
+          path: release-output/ChatFree-Android.apk
+          if-no-files-found: error
+
+  build-ios:
+    name: Build iOS IPA
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Detect frontend directory
+        id: dir
+        run: |
+          if [ -f "package.json" ]; then
+            echo "path=." >> "$GITHUB_OUTPUT"
+          elif [ -f "client/package.json" ]; then
+            echo "path=client" >> "$GITHUB_OUTPUT"
+          else
+            echo "package.json not found" && exit 1
+          fi
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies & build web app
+        working-directory: ${{ steps.dir.outputs.path }}
+        env:
+          VITE_API_URL: ${{ secrets.VITE_API_URL }}
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+          VITE_ENABLE_E2EE: ${{ secrets.VITE_ENABLE_E2EE || 'true' }}
+          VITE_SHOW_ENCRYPTION_UI: ${{ secrets.VITE_SHOW_ENCRYPTION_UI || 'true' }}
+          VITE_CLOUDINARY_CLOUD_NAME: ${{ secrets.VITE_CLOUDINARY_CLOUD_NAME }}
+          VITE_CLOUDINARY_UPLOAD_PRESET: ${{ secrets.VITE_CLOUDINARY_UPLOAD_PRESET }}
+          VITE_KLIPY_API_KEY: ${{ secrets.VITE_KLIPY_API_KEY }}
+        run: |
+          npm install --legacy-peer-deps
+          npm run build
+
+      - name: Prepare iOS platform & apply ChatFree logo/splash
+        working-directory: ${{ steps.dir.outputs.path }}
+        run: |
+          [ -d "ios" ] || npx cap add ios
+          mkdir -p resources
+          if [ ! -f "resources/icon.png" ] && [ -f "public/icon-512.png" ]; then
+            cp public/icon-512.png resources/icon.png
+            cp public/icon-512.png resources/icon-only.png
+          fi
+          if [ -f "resources/icon.png" ]; then
+            npx --yes @capacitor/assets generate \
+              --ios \
+              --iconBackgroundColor '#ffffff' \
+              --iconBackgroundColorDark '#0b141a' \
+              --splashBackgroundColor '#ffffff' \
+              --splashBackgroundColorDark '#0b141a'
+          fi
+          npx cap sync ios
+
+      - name: Build Unsigned iOS IPA
+        working-directory: ${{ steps.dir.outputs.path }}/ios/App
+        run: |
+          if [ -f "Podfile" ]; then
+            pod install --repo-update
+          fi
+          if [ -d "App.xcworkspace" ]; then
+            TARGET_FLAG="-workspace App.xcworkspace"
+          else
+            TARGET_FLAG="-project App.xcodeproj"
+          fi
+          xcodebuild $TARGET_FLAG \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build
+          mkdir -p Payload "$GITHUB_WORKSPACE/release-output"
+          cp -R build/Build/Products/Release-iphoneos/App.app Payload/
+          zip -qr "$GITHUB_WORKSPACE/release-output/ChatFree-iOS.ipa" Payload
+
+      - name: Upload IPA Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChatFree-iOS-IPA
+          path: release-output/ChatFree-iOS.ipa
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [build-android, build-ios]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download APK & IPA Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          merge-multiple: true
+
+      - name: Create or Update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            TAG="${{ github.ref_name }}"
+          elif [ -n "${{ inputs.version }}" ]; then
+            TAG="${{ inputs.version }}"
+          else
+            TAG="v1.0.${{ github.run_number }}"
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-files/ChatFree-Android.apk release-files/ChatFree-iOS.ipa --clobber
+          else
+            gh release create "$TAG" \
+              release-files/ChatFree-Android.apk \
+              release-files/ChatFree-iOS.ipa \
+              --title "ChatFree $TAG" \
+              --notes "Automated Android APK and iOS IPA build for ChatFree $TAG."
+          fi
