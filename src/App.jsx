@@ -58,6 +58,12 @@ import {
   firebaseSignOut,
 } from "./services/firebase.js";
 
+import {
+  initCallNotifications,
+  showIncomingCallNotification,
+  cancelCallNotification,
+} from "./services/callNotifications.js";
+
 const EMOJI_CATS = {
   smileys: ["😀", "😂", "🥰", "😍", "😊", "😎", "🤩", "🥳", "😅", "😉", "🤔", "😮", "😢", "😭", "😡", "🤯", "😴", "🤗", "🤭", "😇", "🙃"],
   gestures: ["👍", "👎", "👏", "🙌", "🙏", "🤝", "✌️", "👌", "🤞", "💪", "👋", "🫶", "🫡", "✍️", "👀", "🎉", "🔥", "💯", "✨", "⚡", "🚀"],
@@ -491,12 +497,30 @@ export default function App() {
     localStorage.setItem("cf_muted_chats", JSON.stringify(mutedChatIds));
   }, [mutedChatIds]);
 
-  function triggerNotification(title, body, { chatId = null, isCall = false } = {}) {
+  useEffect(() => {
+    initCallNotifications({
+      onAccept: (callObj) => acceptIncomingCall(callObj),
+      onDecline: (callObj) => {
+        if (callObj?.callId && callObj?.fromUser?.id) {
+          socketRef.current?.emit("call:decline", {
+            callId: callObj.callId,
+            toUserId: callObj.fromUser.id,
+          });
+        }
+        setIncomingCall((prev) => (prev?.callId === callObj?.callId ? null : prev));
+        cancelCallNotification(callObj?.callId);
+      },
+    });
+  }, []);
+
+ function triggerNotification(title, body, { chatId = null, isCall = false, callData = null } = {}) {
     if (muteAllRef.current) return;
     if (chatId && mutedChatIdsRef.current.includes(chatId)) return;
     playNotificationTone(isCall ? "call" : "message");
     try {
-      if (window.chatfreeDesktop?.notify) {
+      if (isCall && callData) {
+        showIncomingCallNotification(title, body, callData);
+      } else if (window.chatfreeDesktop?.notify) {
         window.chatfreeDesktop.notify(title, body);
       } else if (typeof Notification !== "undefined" && Notification.permission === "granted") {
         new Notification(title, { body, icon: "./logo.jpg" });
@@ -810,15 +834,16 @@ export default function App() {
           }
         });
 
-        sock.on("call:incoming", ({ callId, conversationId, type, fromUser }) => {
+       sock.on("call:incoming", ({ callId, conversationId, type, fromUser }) => {
           if (!callId || !fromUser?.id) return;
+          const callObj = { callId, conversationId, type, fromUser };
           const callerName = fromUser.name || "Someone";
           triggerNotification(
             `Incoming ${type} Call`,
             `${callerName} is calling you on ChatFree`,
-            { chatId: conversationId, isCall: true }
+            { chatId: conversationId, isCall: true, callData: callObj }
           );
-          setIncomingCall({ callId, conversationId, type, fromUser });
+          setIncomingCall(callObj);
         });
 
         sock.on("call:accepted", async ({ callId, type = "Voice", conversationId = null, fromUser }) => {
